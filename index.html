@@ -373,7 +373,9 @@ function move(dt){
   else if(headWet||bodyWet){ // swimming
     vel.y-=9.8*dt*(headWet?.06:.35);vel.multiplyScalar(Math.exp(-(headWet?2.4:1.6)*dt));
     for(const h of hands){if(!h.g.visible){h.swimPrev=null;continue;}const p=handPos(h),rel=p.clone().sub(rig.position);
-      if(inWater(p)&&h.swimPrev){const d=rel.clone().sub(h.swimPrev);vel.addScaledVector(d,-3.2);} // push the water back, you go forward
+      if(inWater(p)&&h.swimPrev){const d=rel.clone().sub(h.swimPrev);vel.addScaledVector(d,-3.2); // push the water back, you go forward
+        const sp=d.length()/Math.max(dt,1e-3);h.swimBuzz=(h.swimBuzz||0)-dt;
+        if(sp>.25&&h.swimBuzz<=0){h.swimBuzz=.05;buzzH(h,Math.min(.45,.06+sp*.12),60);}} // a soft rumble through the stroke
       h.swimPrev=inWater(p)?rel:null;}
     if(vel.length()>4.5)vel.setLength(4.5);
   }
@@ -521,6 +523,83 @@ const wp=o=>o.getWorldPosition(V()),wq=o=>o.getWorldQuaternion(new T.Quaternion(
 const basis=(f,t)=>{f=f.clone().normalize();t=t.clone().addScaledVector(f,-t.dot(f)).normalize();
   return new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(f,t,f.clone().cross(t)));};
 function setWorld(b,q){b.quaternion.copy(wq(b.parent).invert().multiply(q));b.updateMatrixWorld(true);}
+/* ===== talking mouth: listens to your mic, works out which vowel you're saying from where the voice's resonances sit
+   (the first two "formants"), and redraws the mouth on the face picture to match. Quiet = the normal closed mouth. */
+const MOUTH={an:null,o:0,vol:0,breath:0,blinkAt:2.5,blinkT:-1,eye:1,clock:0,shape:{w:0,h:0},vote:{A:0,E:0,I:0,O:0,U:0},vowel:'A',floor:.01,drawn:'',at:0,test:null,
+  // where each vowel's first two resonances usually are (Hz), and the mouth shape for it (pixels on the 256px face)
+  V:{A:{f1:760,f2:1280,w:44,h:32},E:{f1:520,f2:1850,w:54,h:15},I:{f1:320,f2:2300,w:46,h:10},O:{f1:520,f2:920,w:30,h:28},U:{f1:340,f2:820,w:19,h:19}}};
+function mouthSetup(mesh){
+  const mat=[].concat(mesh.material).find(m=>m.name==='MonkeFace');if(!mat||!mat.map||!mat.map.image||mat.map.image.complete===false||!mat.map.image.width)return; // picture not loaded yet: tried again later
+  const im=mat.map.image,W=im.width,H=im.height,mk=()=>{const c=document.createElement('canvas');c.width=W;c.height=H;return c;};
+  const base=mk();base.getContext('2d').drawImage(im,0,0);
+  // a copy with the painted mouth line covered by fur taken from just above it
+  const clean=mk(),cg=clean.getContext('2d');cg.drawImage(base,0,0);
+  const sx=W/256,patch=mk(),pg=patch.getContext('2d');
+  for(const[dy,top]of[[24,200],[30,206]]){pg.clearRect(0,0,W,H);pg.drawImage(clean,0,dy*sx);
+    pg.globalCompositeOperation='destination-in';const gr=pg.createRadialGradient(131*sx,(top+8)*sx,4*sx,131*sx,(top+8)*sx,64*sx);gr.addColorStop(0,'#000');gr.addColorStop(.82,'#000');gr.addColorStop(1,'rgba(0,0,0,0)');
+    pg.save();pg.translate(131*sx,(top+8)*sx);pg.scale(1,.3);pg.translate(-131*sx,-(top+8)*sx);pg.fillStyle=gr;pg.fillRect(0,0,W,H);pg.restore();pg.globalCompositeOperation='source-over';
+    cg.drawImage(patch,0,0);}
+  const noEyes=mk(),ng=noEyes.getContext('2d');ng.drawImage(base,0,0);
+  for(const ex of[73.8,177.4]){pg.clearRect(0,0,W,H);pg.drawImage(base,0,22*sx);pg.globalCompositeOperation='destination-in';
+    const gr=pg.createRadialGradient(ex*sx,89*sx,2*sx,ex*sx,89*sx,15*sx);gr.addColorStop(0,'#000');gr.addColorStop(.7,'#000');gr.addColorStop(1,'rgba(0,0,0,0)');
+    pg.fillStyle=gr;pg.fillRect(0,0,W,H);pg.globalCompositeOperation='source-over';ng.drawImage(patch,0,0);}
+  const live=mk(),tex=new T.CanvasTexture(live);tex.flipY=mat.map.flipY;tex.encoding=mat.map.encoding;tex.wrapS=mat.map.wrapS;tex.wrapT=mat.map.wrapT;tex.anisotropy=4;
+  Object.assign(MOUTH,{base,clean,noEyes,live,g:live.getContext('2d'),tex,sx});live.getContext('2d').drawImage(base,0,0);if(mat.emissiveMap===mat.map)mat.emissiveMap=tex;mat.map=tex;mat.needsUpdate=true;
+}
+function mouthDraw(w,h,nose=1,eye=1){
+  const M=MOUTH,g=M.g,sx=M.sx,key=w.toFixed(1)+'x'+h.toFixed(1)+'n'+nose.toFixed(2)+'e'+eye.toFixed(2);if(key===M.drawn)return;M.drawn=key;
+  g.drawImage(h<3?M.base:M.clean,0,0); // closed: the face's own mouth
+  if(eye<.98){g.drawImage(M.noEyes,40*sx,60*sx,180*sx,60*sx,40*sx,60*sx,180*sx,60*sx); // blinking: the painted eyes go, and squashed ones are drawn
+    for(const ex of[73.8,177.4]){g.beginPath();g.ellipse(ex*sx,(89+3*(1-eye))*sx,8.3*sx,Math.max(1.1,9.2*eye)*sx,0,0,Math.PI*2);g.fillStyle='#050505';g.fill();}}
+  if(h>=3){g.save();g.translate(131*sx,209*sx);g.beginPath();g.ellipse(0,0,w/2*sx,h/2*sx,0,0,Math.PI*2);g.fillStyle='#000';g.fill();g.restore();} // plain black
+  if(nose>1.005)for(const nx of[117,140]){g.beginPath();g.ellipse(nx*sx,145.5*sx,3.4*nose*sx,2.5*nose*sx,0,0,Math.PI*2);g.fillStyle='#070707';g.fill();} // nostrils flare a touch
+  M.tex.needsUpdate=true;
+}
+const MF={buf:null,td:null,env:null};
+function mouthUpdate(dt){
+  const M=MOUTH;if(!M.g){if(avatar&&avatar.mesh&&(M.tries=(M.tries||0)+1)%15===0)mouthSetup(avatar.mesh);if(!M.g)return;}let open=0;
+  if(M.test){M.vowel=M.test;open=1;}
+  else if(M.an){
+    const an=M.an,n=an.frequencyBinCount,hz=AC.sampleRate/an.fftSize;
+    if(!MF.buf){MF.buf=new Float32Array(n);MF.td=new Float32Array(an.fftSize);MF.env=new Float32Array(n);}
+    an.getFloatTimeDomainData(MF.td);let rms=0;for(const v of MF.td)rms+=v*v;rms=Math.sqrt(rms/MF.td.length);
+    M.floor+=(rms-M.floor)*(rms<M.floor?.3:.003); // background noise level, learned slowly
+    const gate=Math.max(.012,M.floor*2.6);
+    let breathing=false;
+    if(rms>Math.max(.0035,M.floor*1.8)){ // something above the room's hum: is it breath? breath is noise-like (flat spectrum), a voice is made of tones
+      an.getFloatFrequencyData(MF.buf);let lg=0,ar=0,c=0;for(let i=Math.floor(200/hz);i<4000/hz;i++){const pw=Math.pow(10,MF.buf[i]/10)+1e-12;lg+=Math.log(pw);ar+=pw;c++;}
+      const flat=Math.exp(lg/c)/(ar/c);breathing=flat>.22&&M.o<.15&&rms<.09;}
+    M.breathing=breathing;
+    if(rms>gate&&!breathing){
+      an.getFloatFrequencyData(MF.buf);const lo=Math.floor(150/hz),hi=Math.ceil(3200/hz),sm=Math.max(2,Math.round(110/hz));
+      for(let i=lo;i<hi;i++){let a=0,c=0;for(let j=i-sm;j<=i+sm;j++){a+=Math.pow(10,MF.buf[j]/10);c++;}MF.env[i]=a/c;} // smooth out the voice's harmonics: what's left is the resonance shape
+      // a voice is naturally loudest low down, so give higher pitches a lift (like real speech tools do), then take the strongest true bump
+      const peak=(f0,f1,tilt)=>{let b=-1,bi=Math.floor(f0/hz);for(let i=Math.max(lo+1,Math.floor(f0/hz));i<Math.min(hi-1,f1/hz);i++){const e=MF.env;if(e[i]<e[i-1]||e[i]<e[i+1])continue;const v=e[i]*Math.pow(i*hz/500,tilt);if(v>b){b=v;bi=i;}}return bi*hz;};
+      const F1=peak(250,1000,1),F2=peak(Math.max(F1*1.5,700),3000,2);
+      let best='A',bd=1e9;for(const k in M.V){const v=M.V[k],d=Math.pow(Math.log(F1/v.f1)*1.3,2)+Math.pow(Math.log(F2/v.f2),2);if(d<bd){bd=d;best=k;}}
+      for(const k in M.vote)M.vote[k]=M.vote[k]*.7+(k===best?1:0); // a few frames have to agree, so the mouth doesn't jitter
+      M.vowel=Object.keys(M.vote).reduce((a,b)=>M.vote[a]>M.vote[b]?a:b);
+      open=Math.min(1,(rms-gate)/.06+.35);
+    }
+    M.loud=rms>gate?Math.min(1,(rms-gate)/.12):0; // how loud you are, 0..1
+  }
+  if(M.test)M.loud=M.testLoud??.5;
+  M.breath+=((M.breathing||M.testBreath?1:0)-M.breath)*(1-Math.exp(-(M.breathing||M.testBreath?5:2.5)*dt)); // eases in with the breath, relaxes after
+  M.vol+=((M.loud||0)-M.vol)*(1-Math.exp(-6*dt)); // eased, so the mouth grows and shrinks smoothly
+  M.o+=(open-M.o)*(1-Math.exp(-(open>M.o?28:14)*dt)); // opens quickly, closes a touch slower
+  const v=M.V[M.vowel],k=1-Math.exp(-20*dt);
+  const big=.85+.45*M.vol; // louder = a bit bigger all round
+  M.shape.w+=(v.w*(.75+.25*M.o)*big-M.shape.w)*k;M.shape.h+=(v.h*M.o*big-M.shape.h)*k;
+  // blinking: every few seconds (now and then twice), the lids come down fast and go back up a touch slower
+  M.clock+=dt;if(M.blinkT<0&&M.clock>=M.blinkAt){M.blinkT=0;M.blinkAt=M.clock+2.2+Math.random()*4.5;M.twice=Math.random()<.15;}
+  if(M.blinkT>=0){M.blinkT+=dt;const t=M.blinkT,c=.06,hold=.04,o=.09;
+    M.eye=t<c?1-t/c:t<c+hold?0:t<c+hold+o?(t-c-hold)/o:1;
+    if(t>=c+hold+o){M.blinkT=-1;M.eye=1;if(M.twice){M.twice=false;M.blinkAt=M.clock+.12;}}}
+  if(M.testEye!=null)M.eye=M.testEye;
+  if(M.eye<1)M.at=0; // a blink is quick: don't skip its frames
+  const now=performance.now();if(now-M.at<33)return;M.at=now; // redraw at most 30 times a second
+  mouthDraw(Math.round(M.shape.w*2)/2,M.o<.12?0:Math.round(M.shape.h*2)/2,1+Math.round(M.breath*20)/100,Math.round(M.eye*10)/10); // nostrils: at most 20% bigger // half-pixel steps keep the growing smooth
+}
 function hideHead(mesh){
   const g=mesh.geometry,head=mesh.skeleton.bones.findIndex(b=>b.name==='Head'),
     si=g.attributes.skinIndex,sw=g.attributes.skinWeight,keep=[],groups=[];
@@ -614,7 +693,7 @@ function setupAvatar(model){
     r.off=[r.fore.position.clone(),r.hand.position.clone()];
     rigs[side]=r;
   }
-  stretchBones(avatar.mesh);
+  stretchBones(avatar.mesh);mouthSetup(avatar.mesh);
   avatar.scale.setScalar(.009);scene.add(avatar);
 }
 /* stretchy arms: each arm segment gets a helper bone that can scale along the bone's length only. The fur that followed
@@ -782,6 +861,15 @@ function ensureAudio(){
     SFX[k]=[];
     for(const b of SOUNDS[k])AC.decodeAudioData(Uint8Array.from(atob(b),c=>c.charCodeAt(0)).buffer).then(x=>SFX[k].push(x)).catch(()=>{});
   }
+  micStart();
+}
+// your microphone: feeds the talking mouth and (only) recordings. It never plays out of the speakers.
+function micStart(){
+  if(MIC||MIC===false||!AC||!navigator.mediaDevices?.getUserMedia)return;MIC=false;
+  navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:false,autoGainControl:false}}).then(m=>{
+    MIC=AC.createMediaStreamSource(m);if(RECAUDIO)MIC.connect(RECAUDIO);
+    MOUTH.an=AC.createAnalyser();MOUTH.an.fftSize=2048;MOUTH.an.smoothingTimeConstant=.4;MIC.connect(MOUTH.an);
+  }).catch(()=>{MIC=false;});
 }
 function tapSound(h){
   if(!AC||!h.last)return;
@@ -937,7 +1025,8 @@ const cellsOf=o=>[...BUILD.cells.values()].filter(c=>c.o===o);
 function setProps(cells,col,nc){ // colour, and whether you can bump into it
   const types=new Set();
   for(const c of cells){c.col=col;c.nc=nc;types.add(c.t);
-    const i=boxes.indexOf(c.box);if(nc&&i>=0)boxes.splice(i,1);else if(!nc&&i<0)boxes.push(c.box);}
+    const i=boxes.indexOf(c.box),wet=BTYPES[c.t].name==='WATER'; // water is never solid
+    if((nc||wet)&&i>=0)boxes.splice(i,1);else if(!nc&&!wet&&i<0)boxes.push(c.box);}
   types.forEach(drawType);
 }
 /* ===== contact shadows: a soft dark band on the grass hugging the foot of everything you build (like light being blocked near corners).
@@ -969,23 +1058,71 @@ function waterBuild(list){
     if(open(x,y,z-1))quad([X1,y,z],[x,y,z],[x,Y1,z],[X1,Y1,z],[0,0,-1]);}
   if(!WATER.mesh){WATER.mesh=new T.Mesh(new T.BufferGeometry(),BTYPES.find(b=>b.name==='WATER').mat);WATER.mesh.receiveShadow=true;WATER.mesh.renderOrder=5;scene.add(WATER.mesh);}
   const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(pos,3));g.setAttribute('normal',new T.Float32BufferAttribute(nor,3));g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
-  WATER.mesh.geometry.dispose();WATER.mesh.geometry=g;WATER.mesh.visible=pos.length>0;
+  WATER.mesh.geometry.dispose();WATER.mesh.geometry=g;WATER.mesh.visible=pos.length>0;if(WATER.rip)WATER.rip.geometry=g;
 }
 function surfaceAbove(p){ // the water line above a point in water
   const x=Math.floor(p.x/BLOCK),z=Math.floor(p.z/BLOCK);let y=Math.floor(p.y/BLOCK);while(isWaterAt(x,y+1,z))y++;return(y+.88)*BLOCK;}
-function splash(p,power){ // pixel droplets fly up and a ring spreads on the water
-  power=Math.min(1,power);const top=V(p.x,surfaceAbove(V(p.x,p.y-.05,p.z)),p.z);
-  const n=Math.round(6+power*14);
-  for(let i=0;i<n;i++){let d=WATER.drops.find(d=>!d.m.visible);
-    if(!d){if(WATER.drops.length>80)break;d={m:new T.Mesh(cubeGeo,new T.MeshBasicMaterial({color:0xd6eeff,transparent:true}))};scene.add(d.m);WATER.drops.push(d);}
-    const a=Math.random()*Math.PI*2,sp=(.4+Math.random()*1.2)*power+.3;d.m.visible=true;d.m.position.copy(top);d.m.scale.setScalar((.018+Math.random()*.02)*SIZE);
-    d.v=V(Math.cos(a)*sp*.7,(1.2+Math.random()*1.6)*(.4+power),Math.sin(a)*sp*.7);d.life=0;}
-  let r=WATER.rings.find(r=>!r.m.visible);
-  if(!r){r={m:new T.Mesh(new T.RingGeometry(.8,1,24,1).rotateX(-Math.PI/2),new T.MeshBasicMaterial({color:0xe8f6ff,transparent:true,depthWrite:false}))};r.m.renderOrder=6;scene.add(r.m);WATER.rings.push(r);}
-  r.m.visible=true;r.m.position.copy(top).y+=.004;r.life=0;r.big=.25+power*.35;
-  if(AC){const t=AC.currentTime,len=.35,b=AC.createBuffer(1,AC.sampleRate*len,AC.sampleRate),dd=b.getChannelData(0);for(let i=0;i<dd.length;i++)dd[i]=(Math.random()*2-1)*Math.pow(1-i/dd.length,2.5);
-    const src=AC.createBufferSource(),lp=AC.createBiquadFilter(),gn=AC.createGain(),pan=AC.createPanner();src.buffer=b;lp.type='lowpass';lp.frequency.setValueAtTime(2600,t);lp.frequency.exponentialRampToValueAtTime(500,t+len);gn.gain.value=.25+.45*power;
-    pan.refDistance=1.5;pan.positionX.value=top.x;pan.positionY.value=top.y;pan.positionZ.value=top.z;src.connect(lp).connect(gn).connect(pan).connect(MIX);src.start(t);}
+/* ===== splashes: square pixel droplets, pixel rings drawn only on the water's own top surface, and a watery sound */
+const RIPN=8,RIPPX=BLOCK/32; // one ripple pixel = one pixel of the water picture
+WATER.rip=new T.Mesh(new T.BufferGeometry(),new T.ShaderMaterial({transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2,
+  uniforms:{R:{value:Array.from({length:RIPN},()=>new T.Vector4())},px:{value:RIPPX}},
+  vertexShader:'varying vec3 vW;varying float vUp;void main(){vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;vUp=normal.y;gl_Position=projectionMatrix*viewMatrix*w;}',
+  fragmentShader:`uniform vec4 R[${RIPN}];uniform float px;varying vec3 vW;varying float vUp;
+    void main(){if(vUp<.5)discard;vec2 p=(floor(vW.xz/px)+.5)*px;float a=0.;
+      for(int i=0;i<${RIPN};i++){vec4 r=R[i];if(r.w<=0.)continue;float d=length(p-r.xy);
+        a=max(a,step(abs(d-r.z),px*1.05)*r.w);a=max(a,step(abs(d-r.z*.55),px*.55)*r.w*.6);} // an outer ring and a fainter inner one
+      if(a<.02)discard;gl_FragColor=vec4(.86,.95,1.,a);}`}));
+WATER.rip.renderOrder=6;WATER.rip.frustumCulled=false;scene.add(WATER.rip);
+const DROPN=140,DROPCOLS=[0xffffff,0xd6eeff,0x9fd0f2,0x5f9fd8].map(h=>new T.Color(h));
+WATER.pts=[.022,.038].map(sz=>{const g=new T.BufferGeometry(),pos=new Float32Array(DROPN*3).fill(-1000),col=new Float32Array(DROPN*3);
+  g.setAttribute('position',new T.BufferAttribute(pos,3));g.setAttribute('color',new T.BufferAttribute(col,3));
+  const m=new T.Points(g,new T.PointsMaterial({size:sz*SIZE,vertexColors:true,sizeAttenuation:true}));m.frustumCulled=false;scene.add(m);
+  return{m,pos,col,d:Array.from({length:DROPN},()=>({on:false,p:V(),v:V(),life:0}))};});
+function ripple(x,z,top,big,strength){let r=WATER.rings.find(r=>!r.on);if(!r){if(WATER.rings.length>=RIPN)r=WATER.rings.reduce((a,b)=>a.life>b.life?a:b);else{r={};WATER.rings.push(r);}}
+  Object.assign(r,{on:true,x,z,top,life:0,big,strength});}
+function splash(p,power){
+  power=Math.min(1,Math.max(0,power));const top=V(p.x,surfaceAbove(V(p.x,p.y-.05,p.z)),p.z);
+  for(const[k,P]of WATER.pts.entries()){let n=Math.round((k?3:8)+power*(k?7:18));
+    for(const d of P.d){if(!n)break;if(d.on)continue;n--;const a=Math.random()*Math.PI*2,sp=(.25+Math.random())*(.3+power)*(k?.6:1);
+      d.on=true;d.life=0;d.p.copy(top).add(V(Math.cos(a)*.03,.01,Math.sin(a)*.03));d.v.set(Math.cos(a)*sp*.6,(1+Math.random()*1.8)*(.45+power)*(k?.75:1),Math.sin(a)*sp*.6);
+      const c=DROPCOLS[Math.floor(Math.random()*DROPCOLS.length)];d.c=c;}}
+  ripple(top.x,top.z,top.y,.22+power*.4,.55);if(power>.35)setTimeout(()=>ripple(top.x,top.z,top.y,.15+power*.25,.4),120);
+  splashSound(top,power);
+}
+let NOISE=null;
+function splashSound(at,power){
+  if(!AC)return;const t=AC.currentTime+.005;
+  if(!NOISE){NOISE=AC.createBuffer(1,AC.sampleRate,AC.sampleRate);const d=NOISE.getChannelData(0);let b=0;for(let i=0;i<d.length;i++){b=b*.6+(Math.random()*2-1)*.4;d[i]=b;}} // soft (not hissy) noise
+  const out=AC.createGain(),pan=AC.createPanner();pan.refDistance=1.5;pan.positionX.value=at.x;pan.positionY.value=at.y;pan.positionZ.value=at.z;out.gain.value=.55;out.connect(pan).connect(MIX);
+  // the slap of the surface breaking: a short, soft wash of noise
+  const n=AC.createBufferSource(),bp=AC.createBiquadFilter(),g=AC.createGain(),len=.18+.32*power;n.buffer=NOISE;n.playbackRate.value=.8+Math.random()*.3;
+  bp.type='bandpass';bp.Q.value=.8;bp.frequency.setValueAtTime(1400+900*power,t);bp.frequency.exponentialRampToValueAtTime(500,t+len);
+  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.35+.4*power,t+.012);g.gain.exponentialRampToValueAtTime(.001,t+len);
+  n.connect(bp).connect(g).connect(out);n.start(t,Math.random()*.5);n.stop(t+len+.05);
+  // a low plunk for the bigger ones
+  if(power>.25){const o=AC.createOscillator(),og=AC.createGain();o.type='sine';o.frequency.setValueAtTime(170,t);o.frequency.exponentialRampToValueAtTime(70,t+.14);
+    og.gain.setValueAtTime(0,t);og.gain.linearRampToValueAtTime(.3*power,t+.01);og.gain.exponentialRampToValueAtTime(.001,t+.16);o.connect(og).connect(out);o.start(t);o.stop(t+.2);}
+  // then a few bubbly bloops: little rising whistles, like real water
+  const bubbles=2+Math.round(power*5);
+  for(let i=0;i<bubbles;i++){const s=t+.02+Math.random()*(.08+.22*power),f=380+Math.random()*700,o=AC.createOscillator(),og=AC.createGain();o.type='sine';
+    o.frequency.setValueAtTime(f,s);o.frequency.exponentialRampToValueAtTime(f*(1.6+Math.random()*.6),s+.05);
+    og.gain.setValueAtTime(0,s);og.gain.linearRampToValueAtTime(.07+.06*Math.random(),s+.006);og.gain.exponentialRampToValueAtTime(.001,s+.06);o.connect(og).connect(out);o.start(s);o.stop(s+.08);}
+  setTimeout(()=>{try{out.disconnect();pan.disconnect();}catch(e){}},1500);
+}
+function splashUpdate(dt){
+  for(const P of WATER.pts){let any=false;
+    P.d.forEach((d,i)=>{if(!d.on){P.pos[i*3+1]=-1000;return;}any=true;d.life+=dt;d.v.y-=9.8*dt;d.p.addScaledVector(d.v,dt);
+      const x=Math.floor(d.p.x/BLOCK),y=Math.floor(d.p.y/BLOCK),z=Math.floor(d.p.z/BLOCK),c=d.v.y<0&&(BUILD.cells.get(cellKey(x,y,z))||d.p.y<0);
+      if(d.life>1.4||c){d.on=false;P.pos[i*3+1]=-1000;
+        if(c&&c!==true&&BTYPES[c.t].name==='WATER'&&Math.random()<.35)ripple(d.p.x,d.p.z,surfaceAbove(d.p),.06,.3); // a drop landing makes its own tiny ring
+        return;}
+      P.pos[i*3]=d.p.x;P.pos[i*3+1]=d.p.y;P.pos[i*3+2]=d.p.z;P.col[i*3]=d.c.r;P.col[i*3+1]=d.c.g;P.col[i*3+2]=d.c.b;});
+    P.m.geometry.attributes.position.needsUpdate=P.m.geometry.attributes.color.needsUpdate=true;P.m.visible=any;}
+  const U=WATER.rip.material.uniforms.R.value;
+  for(let i=0;i<RIPN;i++){const r=WATER.rings[i];
+    if(!r||!r.on){U[i].w=0;continue;}r.life+=dt;const k=r.life/1.2;if(k>=1){r.on=false;U[i].w=0;continue;}
+    U[i].set(r.x,r.z,.03+r.big*Math.sqrt(k),r.strength*(1-k));} // grows fast then slows, fading out gently
+  WATER.rip.visible=!!WATER.mesh&&WATER.mesh.visible;
 }
 const UNDERFOG=new T.Color(0x2a6aa8),AIRFOG=new T.Color(0xc8dde8);
 function waterUpdate(dt){
@@ -996,8 +1133,7 @@ function waterUpdate(dt){
   for(const[k,p]of parts){const was=WATER.wet.get(k),now=inWater(p),last=WATER.last?.get(k);
     if(now&&!was&&last){const v=p.distanceTo(last)/Math.max(dt,1e-3);if(v>.8){splash(p,(v-.8)/3);if(k!=='head')buzzH(k,.3,40);}}
     WATER.wet.set(k,now);(WATER.last||(WATER.last=new Map())).set(k,p.clone());}
-  for(const d of WATER.drops){if(!d.m.visible)continue;d.life+=dt;d.v.y-=9.8*dt;d.m.position.addScaledVector(d.v,dt);d.m.material.opacity=Math.max(0,1-d.life/.9);if(d.life>.9||inWater(d.m.position)&&d.v.y<0)d.m.visible=false;}
-  for(const r of WATER.rings){if(!r.m.visible)continue;r.life+=dt;const k=r.life/1.1;r.m.scale.setScalar(.05+k*r.big);r.m.material.opacity=.55*(1-k);if(k>=1)r.m.visible=false;}
+  splashUpdate(dt);
   // under water: the world goes blue and close
   const under=inWater(head());if(under!==WATER.under){WATER.under=under;scene.fog.color.copy(under?UNDERFOG:AIRFOG);scene.fog.near=under?.3:40;scene.fog.far=under?7:95;
     if(!WATER.veil){WATER.veil=new T.Mesh(new T.SphereGeometry(.25,16,10),new T.MeshBasicMaterial({color:0x1d5fa8,transparent:true,opacity:.32,side:T.BackSide,depthTest:false,depthWrite:false,fog:false}));WATER.veil.renderOrder=1500;WATER.veil.frustumCulled=false;cam.add(WATER.veil);}
@@ -2307,7 +2443,7 @@ function toggleRecording(){
   if(!window.MediaRecorder||!film2d.captureStream)return;
   const stream=film2d.captureStream(30),chunks=[];
   if(AC&&RECAUDIO){
-    if(!MIC&&navigator.mediaDevices?.getUserMedia)navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}}).then(m=>{MIC=AC.createMediaStreamSource(m);MIC.connect(RECAUDIO);}).catch(()=>{MIC=false;}); // your voice goes only into the video, never out of the speakers
+    micStart(); // your voice goes only into the video, never out of the speakers
     for(const t of RECAUDIO.stream.getAudioTracks())stream.addTrack(t);}
   // H.264 first: headsets encode it in hardware
   const mime=['video/mp4;codecs=avc1.64001f,mp4a.40.2','video/mp4;codecs=avc1.42e01f,mp4a.40.2','video/webm;codecs=h264,opus','video/webm;codecs=vp8,opus','video/mp4;codecs=avc1.64001f','video/mp4;codecs=avc1.42e01f','video/webm;codecs=h264'].find(m=>MediaRecorder.isTypeSupported(m));
@@ -2400,7 +2536,7 @@ return{body:tablet,update(now,dt){controls();followDot(dt);film(now,dt);}};
 prev=0;
 R.setAnimationLoop(t=>{
   const dt=Math.min((t-prev)/1000,1/24)||0;prev=t;
-  if(R.xr.isPresenting&&!vrLoadUpdate(dt)){flyToggle();turn(dt);move(dt);tether();pose(dt);buildUpdate(dt);waterUpdate(dt);hlSync();TABLET.update(t,dt);}
+  if(R.xr.isPresenting&&!vrLoadUpdate(dt)){flyToggle();turn(dt);move(dt);tether();pose(dt);mouthUpdate(dt);buildUpdate(dt);waterUpdate(dt);hlSync();TABLET.update(t,dt);}
   sunFollow(R.xr.isPresenting?head():cam.getWorldPosition(V()));aoUpdate(performance.now());
   R.render(scene,cam);
 });
