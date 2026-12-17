@@ -1862,14 +1862,20 @@ async function audioBuffer(name){
   const db=await audioDB(),rec=await new Promise(ok=>{const q=db.transaction('files').objectStore('files').get(name);q.onsuccess=()=>ok(q.result);q.onerror=()=>ok(null);});
   if(!rec||!AC)return null;const buf=await AC.decodeAudioData(await rec.blob.arrayBuffer());AUDIO.buffers.set(name,buf);return buf;}
 audioList();
-const PICK=document.createElement('input');PICK.type='file';PICK.multiple=true;PICK.accept='audio/*,video/mp4,.mp3,.mp4,.m4a,.wav,.ogg,.aac';PICK.style.display='none';document.body.appendChild(PICK);
-PICK.onchange=async()=>{let last=null;
-  for(const f of PICK.files){if(f.size>25e6)continue;let name=f.name.replace(/\.[^.]+$/,'').toUpperCase().replace(/[^A-Z0-9 _-]/g,'').slice(0,22)||'SOUND';
-    let n=name,i=2;while(AUDIO.names.includes(n))n=name.slice(0,19)+' '+i++;try{await audioPut(n,f);AUDIO.names.push(n);last=n;}catch(e){}}
-  PICK.value='';SPK.picking=false;await audioList();if(last&&SPK.c){SPK.c.sound=last;saveBuild();}if(SPK.c)spkDraw();};
-function pickFiles(){ // browsers only open a file picker straight after a press, so: try now, and again on your next trigger pull
-  SPK.picking=true;try{PICK.click();}catch(e){}
-  const s=R.xr.getSession&&R.xr.getSession();if(s)s.addEventListener('select',()=>{try{PICK.click();}catch(e){}},{once:true});}
+let PICK=null;
+function makePick(){ // a brand-new file picker every time: some headset browsers won't reopen one that's already been used
+  if(PICK)PICK.remove();
+  const p=document.createElement('input');p.type='file';p.multiple=true;p.accept='audio/*,video/mp4,.mp3,.mp4,.m4a,.wav,.ogg,.aac';p.style.display='none';document.body.appendChild(p);
+  p.onchange=async()=>{let last=null;
+    for(const f of p.files){if(f.size>25e6)continue;let name=f.name.replace(/\.[^.]+$/,'').toUpperCase().replace(/[^A-Z0-9 _-]/g,'').slice(0,22)||'SOUND';
+      let n=name,i=2;while(AUDIO.names.includes(n))n=name.slice(0,19)+' '+i++;try{await audioPut(n,f);AUDIO.names.push(n);last=n;}catch(e){}}
+    SPK.picking=false;await audioList();if(last&&SPK.c){SPK.c.sound=last;saveBuild();}if(SPK.c)spkDraw();};
+  p.addEventListener('cancel',()=>{SPK.picking=false;if(SPK.c)spkDraw();}); // backed out of the picker: the button goes back to normal
+  return PICK=p;}
+function pickOpen(){if(!SPK.picking)return;if(!PICK||PICK.opened)makePick();PICK.opened=true;try{PICK.click();}catch(e){}}
+function pickFiles(){ // browsers only open a file picker straight after a press, so: try now, and again on your next trigger pull (or grip squeeze)
+  SPK.picking=true;makePick();try{PICK.click();PICK.opened=true;}catch(e){}}
+function pickHook(s){if(!s||s.pickHooked)return;s.pickHooked=true;const go=()=>{if(SPK.picking){PICK&&(PICK.opened=false);pickOpen();}};s.addEventListener('select',go);s.addEventListener('squeeze',go);}
 async function spkPlay(c){
   if(!c.sound||!AC)return;spkStop(c);const buf=await audioBuffer(c.sound).catch(()=>null);if(!buf||BUILD.cells.get(keyOf(c))!==c)return;
   const src=AC.createBufferSource(),pan=AC.createPanner();src.buffer=buf;pan.panningModel='HRTF';pan.distanceModel='inverse';pan.refDistance=1.5;pan.rolloffFactor=1;
@@ -2513,6 +2519,22 @@ function vrLoadUpdate(dt){
   if(VRL.t>1.2){VRL.out+=dt/.5;VRL.mats.forEach(m=>m.opacity=Math.max(0,1-VRL.out));if(VRL.out>=1){VRL.on=false;VRL.grp.visible=false;}return VRL.out<.5;}
   return true;
 }
+/* ===== LIVE: stream the camera tablet's picture to a watch page (for Discord screen share).
+   Supabase only passes the short "how to connect" notes between the headset and the watch page; the video goes straight between them. */
+const SUPA={url:'https://fcpjnrkuptczbirajfqo.supabase.co',key:'sb_publishable_EuOTEXH1X4t2Mwf6Tg6TCA_EcVWCJG9'}; // your Supabase project URL and anon (public) key go here, and the same two in watch.html
+const LIVE_EVENTS=['hello','offer','answer','ice','bye'];
+const loadScript=src=>new Promise((ok,no)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=no;document.head.appendChild(s);});
+async function liveSignal(code){
+  const h={},sig={on:(t,f)=>{h[t]=f;},deliver:(t,p)=>{try{h[t]&&h[t](p);}catch(e){}},send:()=>{},close:()=>{}};
+  if(window.CREAPE_TEST_SIGNAL){window.CREAPE_TEST_SIGNAL(sig);return sig;} // tests stand in for Supabase
+  if(!SUPA.url||!SUPA.key)throw new Error('nokeys');
+  if(!window.supabase)await loadScript('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js');
+  const client=window.supabase.createClient(SUPA.url,SUPA.key),ch=client.channel('creape-'+code,{config:{broadcast:{self:false}}});
+  for(const e of LIVE_EVENTS)ch.on('broadcast',{event:e},m=>sig.deliver(e,m.payload));
+  await new Promise((ok,no)=>{const t=setTimeout(()=>no(new Error('timeout')),10000);ch.subscribe(st=>{if(st==='SUBSCRIBED'){clearTimeout(t);ok();}else if(st==='CHANNEL_ERROR'||st==='TIMED_OUT'){clearTimeout(t);no(new Error(st));}});});
+  sig.send=(t,p)=>ch.send({type:'broadcast',event:t,payload:p});sig.close=()=>{try{client.removeChannel(ch);}catch(e){}};
+  return sig;}
+const ICE={iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'}]};
 const TABLET=(()=>{
 /* LCK tablet camera (model supplied by the player). Left Y: show or hide. Grip: carry. Right B: record. */
 const TABLET_PARTS=['ivcJ/fsBivcD/v0BivcAAAAAivcJ/fsBivcAAAAAivcAAAb/ivcH/QEBivcJ/fsBivcAAAb/ivcH/QEBivcAAAb/ivcAAAz+ivcAAAb/ivcAAAAAdggAAAAAivcAAAb/dggAAAAAdggAAAb/ivcAAAz+ivcAAAb/dggAAAb/ivcAAAz+dggAAAb/dggAAAz+dggAAAb/dggAAAAAdggD/v0BdggAAAb/dggD/v0BdggJ/fsBdggAAAz+dggAAAb/dggJ/fsBdggAAAz+dggJ/fsBdggH/QEBivcAAAz+dggH/QEBivcH/QEBivcAAAz+dggAAAz+dggH/QEBdggkCQz+ivckCQAAdggkCQAAdggkCQz+ivckCQz+ivckCQAAivcAAAAAivckCQz+ivcAAAz+ivcAAAAAivckCQAAivckCQz+ivcAAAz+dggAAAAAivcAAAAAivcAAAz+dggAAAz+dggAAAAAdggAAAz+dggkCQAAdggAAAAAdggAAAz+dggkCQz+dggkCQAAggb0ARj8fvkwBxj8ggYwBxj8ggb0ARj8fvn0ARj8fvkwBxj8fvn0ARj8dggAAAz+ivcAAAz+fvn0ARj8ggb0ARj8dggAAAz+ggb0ARj8dggkCQz+dggAAAz+ggb0ARj8ggYwBxj8dggkCQz+fvkwBxj8ivcAAAz+ivckCQz+fvkwBxj8fvn0ARj8ivcAAAz+ggYwBxj8ivckCQz+dggkCQz+ggYwBxj8fvkwBxj8ivckCQz+dggH/QEBivcJ/fsBivcH/QEBdggH/QEBdggJ/fsBivcJ/fsBSf0I/fsBivcD/v0BivcJ/fsBSf0I/fsBSf0E/v0BivcD/v0BSf0E/v0BdggD/v0BivcD/v0BSf0E/v0BtwIE/v0BdggD/v0BtwIE/v0BdggJ/fsBdggD/v0BtwIE/v0BtwII/fsBdggJ/fsBtwII/fsBivcJ/fsBdggJ/fsBtwII/fsBSf0I/fsBivcJ/fsBxvfW/yoAdggAAAAAivcAAAAAxvct/tMBxvfW/yoAivcAAAAAxvfW/yoAOgjW/yoAdggAAAAAxvct/tMBivcAAAAAivcD/v0BOgjW/yoAdggD/v0BdggAAAAAOggt/tMBxvct/tMBivcD/v0BOgjW/yoAOggt/tMBdggD/v0BOggt/tMBivcD/v0BdggD/v0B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'];
@@ -2540,6 +2562,50 @@ function followDot(dt){
 }
 shell.add(screen);shell.scale.setScalar(.0105);shell.position.y=-7.9*.0105;tablet.add(shell);tablet.visible=false;scene.add(tablet);
 // each camera mode keeps its own settings
+const LIVE={on:false,starting:false,code:'',sig:null,peers:new Map(),stream:null};
+const tagCv=document.createElement('canvas');tagCv.width=760;tagCv.height=72;const tagTex=new T.CanvasTexture(tagCv);
+const tag=new T.Mesh(new T.PlaneGeometry(31,2.95),new T.MeshBasicMaterial({map:tagTex,transparent:true}));tag.position.set(0,20.9,.4);tag.visible=false;shell.add(tag); // along the top of the screen (the tablet itself is never in its own video)
+function liveTag(msg){
+  const g=tagCv.getContext('2d');g.clearRect(0,0,760,72);tag.visible=LIVE.on||LIVE.starting||!!msg;if(!tag.visible){tagTex.needsUpdate=true;return;}
+  g.fillStyle='rgba(12,14,20,.85)';g.beginPath();g.roundRect?g.roundRect(0,0,760,72,14):g.rect(0,0,760,72);g.fill();g.textBaseline='middle';g.font='40px PixelGame,sans-serif';
+  if(msg){g.fillStyle='#ffc83d';g.textAlign='center';g.fillText(msg,380,38);tagTex.needsUpdate=true;return;}
+  g.fillStyle='#ff3b30';g.beginPath();g.arc(36,36,13,0,Math.PI*2);g.fill(); // a steady red dot (it doesn't blink)
+  g.textAlign='left';g.fillStyle='#fff';g.fillText(LIVE.starting?'CONNECTING...':'LIVE  CODE '+LIVE.code,64,38);
+  if(LIVE.on){g.textAlign='right';g.fillStyle='#bfe8c8';const n=[...LIVE.peers.values()].filter(p=>p.connectionState==='connected').length;g.fillText(n+' WATCHING',744,38);}
+  tagTex.needsUpdate=true;}
+const filming=()=>!!recorder||LIVE.on;
+async function liveStart(){
+  if(LIVE.on||LIVE.starting)return;
+  const A='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';LIVE.code=Array.from({length:4},()=>A[Math.floor(Math.random()*A.length)]).join('');
+  LIVE.starting=true;drawKeys();
+  try{LIVE.sig=await liveSignal(LIVE.code);}
+  catch(e){LIVE.starting=false;drawKeys();const m=e.message==='nokeys'?'ADD YOUR SUPABASE KEYS':'COULD NOT CONNECT';liveTag(m);setTimeout(()=>{if(!LIVE.on&&!LIVE.starting)liveTag();},4000);return;}
+  if(!LIVE.starting){LIVE.sig.close();return;} // pressed END while it was still connecting
+  ensureAudio();micStart();
+  LIVE.stream=film2d.captureStream(30);
+  if(!recorder){shot.setSize(1280,720);nextGrab=0;pen.fillRect(0,0,1280,720);}
+  const sig=LIVE.sig;
+  sig.on('hello',async({id})=>{ // someone opened the watch page with our code
+    if(!id)return;const old=LIVE.peers.get(id);if(old)old.close();
+    const pc=new RTCPeerConnection(ICE);LIVE.peers.set(id,pc);
+    for(const t of LIVE.stream.getVideoTracks())pc.addTrack(t,LIVE.stream);
+    if(RECAUDIO)for(const t of RECAUDIO.stream.getAudioTracks())pc.addTrack(t,LIVE.stream); // game sound and your voice, like a recording
+    pc.onicecandidate=e=>{if(e.candidate)sig.send('ice',{to:id,c:e.candidate.toJSON()});};
+    pc.onconnectionstatechange=()=>{if(['failed','closed'].includes(pc.connectionState)&&LIVE.peers.get(id)===pc)LIVE.peers.delete(id);liveTag();};
+    try{const v=pc.getSenders().find(x=>x.track&&x.track.kind==='video');if(v){const p=v.getParameters();p.encodings=p.encodings&&p.encodings.length?p.encodings:[{}];p.encodings[0].maxBitrate=4e6;v.setParameters(p).catch(()=>{});}}catch(e){}
+    await pc.setLocalDescription(await pc.createOffer());sig.send('offer',{to:id,sdp:pc.localDescription.toJSON?pc.localDescription.toJSON():pc.localDescription});});
+  sig.on('answer',({id,sdp})=>{const pc=LIVE.peers.get(id);if(pc&&sdp)pc.setRemoteDescription(sdp).catch(()=>{});});
+  sig.on('ice',({from,c})=>{const pc=from&&LIVE.peers.get(from);if(pc&&c)pc.addIceCandidate(c).catch(()=>{});});
+  LIVE.starting=false;LIVE.on=true;drawKeys();hands.forEach(h=>buzzH(h,.3,60));
+}
+function liveStop(){
+  if(LIVE.sig){try{LIVE.sig.send('bye',{});}catch(e){}setTimeout(((s)=>()=>s.close())(LIVE.sig),300);}
+  for(const pc of LIVE.peers.values())pc.close();LIVE.peers.clear();
+  if(LIVE.stream)LIVE.stream.getTracks().forEach(t=>t.stop());
+  Object.assign(LIVE,{on:false,starting:false,sig:null,stream:null});
+  if(!recorder){dropGrab();shot.setSize(640,360);}drawKeys();
+}
+setInterval(()=>{if(LIVE.on)liveTag();},1000); // keep the watcher count fresh
 const MODES=['selfie','first','third'],
   settings={selfie:{fov:65,smooth:0},first:{fov:80,smooth:1},third:{fov:70,smooth:2,dist:2}};
 let mode='selfie',snap=true;
@@ -2547,8 +2613,8 @@ let mode='selfie',snap=true;
 const KEYS=[],keyMat=new T.MeshLambertMaterial({color:0x383c47});
 function paint(cv,tex,lines,fill){
   const g=cv.getContext('2d');g.fillStyle=fill;g.fillRect(0,0,cv.width,cv.height);g.fillStyle='#fff';g.textAlign='center';g.textBaseline='middle';
-  g.font=(lines.length>1?38:52)+'px PixelGame,sans-serif';
-  lines.forEach((t,i)=>g.fillText(t,cv.width/2,cv.height*(i+.5)/lines.length+3));tex.needsUpdate=true;
+  for(const t of lines){} // (each line shrinks if it's too wide for its key)
+  lines.forEach((t,i)=>{let f=lines.length>1?38:52;g.font=f+'px PixelGame,sans-serif';while(f>18&&g.measureText(t).width>cv.width*.88){f-=2;g.font=f+'px PixelGame,sans-serif';}g.fillText(t,cv.width/2,cv.height*(i+.5)/lines.length+3);});tex.needsUpdate=true;
 }
 function makeKey(x,y,z,w,h,lines,press,opts={}){
   const cv=document.createElement('canvas');cv.width=Math.round(w*20);cv.height=Math.round(h*20);const tex=new T.CanvasTexture(cv);
@@ -2562,11 +2628,14 @@ const note=new T.Mesh(new T.PlaneGeometry(26,4),new T.MeshBasicMaterial({map:not
 let noteUntil=0;
 const say=text=>{paint(noteCv,noteTex,[text],'#14161b');note.visible=true;noteUntil=performance.now()+1500;};
 function drawKeys(){
-  for(const k of KEYS){k.m.visible=!k.third||mode==='third';paint(k.cv,k.tex,k.rec?[recDot.visible?'STOP':'REC']:k.lines,k.rec?(recDot.visible?'#e0302a':'#8a2a2a'):k.mode===mode?'#f08a24':'#383c47');}
+  for(const k of KEYS){k.m.visible=!k.third||mode==='third';paint(k.cv,k.tex,k.rec?[recDot.visible?'STOP':'REC']:k.live?[LIVE.on?'END':'LIVE']:k.lines,k.rec?(recDot.visible?'#e0302a':'#8a2a2a'):k.live?(LIVE.on?'#2f6fe0':'#22427a'):k.mode===mode?'#f08a24':'#383c47');}
+  liveTag();
 }
-['SELFIE','1ST','3RD'].forEach((label,i)=>makeKey(-18+i*11.6,26.6,0,11,6,[label],()=>{mode=MODES[i];snap=true;},{mode:MODES[i]}));
+['SELFIE','1ST','3RD'].forEach((label,i)=>makeKey(-19.4+i*9.7,26.6,0,9.1,6,[label],()=>{mode=MODES[i];snap=true;},{mode:MODES[i]}));
 let recAt=0;
-makeKey(17.6,26.6,0,11,6,['REC'],()=>{const now=performance.now();if(now-recAt>700){recAt=now;toggleRecording();}},{rec:true}); // the pause stops one shaky tap from starting and stopping
+makeKey(9.7,26.6,0,9.1,6,['REC'],()=>{const now=performance.now();if(now-recAt>700){recAt=now;toggleRecording();}},{rec:true}); // the pause stops one shaky tap from starting and stopping
+let liveAt=0;
+makeKey(19.4,26.6,0,9.1,6,['LIVE'],()=>{const now=performance.now();if(now-liveAt>700){liveAt=now;LIVE.on||LIVE.starting?liveStop():liveStart();}},{live:true}); // stream what the camera sees
 [['FOV','fov',5,40,110,-17.6],['SMOOTH','smooth',1,0,3,-3.4],['DIST','dist',.5,1,4,10.8]].forEach(([label,key,step,min,max,x])=>{
   [-1,1].forEach((d,i)=>makeKey(x+i*6.8,-4,5.8,6.4,6.4,[label,d<0?'-':'+'],()=>{const c=settings[mode];c[key]=Math.min(max,Math.max(min,c[key]+d*step));say(label+' '+c[key]);},{third:key==='dist'}));
 });
@@ -2607,7 +2676,7 @@ let holder=null,recorder=null,takes=0,frameNo=0,nextGrab=0,pending=null,pbo=null
 const film2d=document.createElement('canvas');film2d.width=1280;film2d.height=720;
 const pen=film2d.getContext('2d'),pixels=new Uint8Array(1280*720*4),frame=new ImageData(1280,720);
 function toggleRecording(){
-  if(recorder){recorder.stop();recorder=null;recDot.visible=false;dropGrab();shot.setSize(640,360);drawKeys();return;}
+  if(recorder){recorder.stop();recorder=null;recDot.visible=false;if(!LIVE.on){dropGrab();shot.setSize(640,360);}drawKeys();return;}
   if(!window.MediaRecorder||!film2d.captureStream)return;
   const stream=film2d.captureStream(30),chunks=[];
   if(AC&&RECAUDIO){
@@ -2616,7 +2685,7 @@ function toggleRecording(){
   // H.264 first: headsets encode it in hardware
   const mime=['video/mp4;codecs=avc1.64001f,mp4a.40.2','video/mp4;codecs=avc1.42e01f,mp4a.40.2','video/webm;codecs=h264,opus','video/webm;codecs=vp8,opus','video/mp4;codecs=avc1.64001f','video/mp4;codecs=avc1.42e01f','video/webm;codecs=h264'].find(m=>MediaRecorder.isTypeSupported(m));
   const rec=new MediaRecorder(stream,{videoBitsPerSecond:10e6,...(mime&&{mimeType:mime})});
-  shot.setSize(1280,720);nextGrab=0;pen.fillRect(0,0,1280,720);
+  if(!LIVE.on){shot.setSize(1280,720);nextGrab=0;pen.fillRect(0,0,1280,720);}
   rec.ondataavailable=e=>chunks.push(e.data);
   rec.onstop=()=>{
     const type=rec.mimeType||'video/webm',link=document.createElement('a'),n=++takes;
@@ -2678,8 +2747,8 @@ function controls(){
 }
 // draw what the tablet sees: the whole ape, unmirrored
 function film(now,dt){
-  if(recorder)collect();
-  if((!tablet.visible&&!recorder)||(++frameNo%2))return; // put away but still recording: keep filming from where it was left
+  if(filming())collect();
+  if((!tablet.visible&&!filming())||(++frameNo%2))return; // put away but still recording (or live): keep filming from where it was left
   tablet.updateMatrixWorld(true);aim(dt*2); // runs every other frame
   const full=mode!=='first'; // first person shows what you see
   const target=R.getRenderTarget(),xr=R.xr.enabled,shadows=R.shadowMap.autoUpdate,shown=tablet.visible;
@@ -2688,12 +2757,12 @@ function film(now,dt){
   if(body){body.ghost.material=body.material;body.visible=false;}
   R.xr.enabled=false;R.shadowMap.autoUpdate=false;
   {const fv=fadeMesh.visible,vv=VEINS.visible;fadeMesh.visible=VEINS.visible=false;R.setRenderTarget(shot);R.render(scene,lens);fadeMesh.visible=fv;VEINS.visible=vv;}
-  if(recorder&&!pending&&now>=nextGrab){nextGrab=Math.max(nextGrab+1000/30,now);grab();}
+  if(filming()&&!pending&&now>=nextGrab){nextGrab=Math.max(nextGrab+1000/30,now);grab();}
   R.setRenderTarget(target);R.xr.enabled=xr;R.shadowMap.autoUpdate=shadows;
   tablet.visible=shown;recDot.visible=dot;
   if(body){body.ghost.material=hidden;body.visible=true;}
 }
-return{body:tablet,update(now,dt){controls();followDot(dt);film(now,dt);}};
+return{body:tablet,live:LIVE,liveStart,liveStop,update(now,dt){controls();followDot(dt);film(now,dt);}};
 })();
 // page loading screen: prepare every material once, then let you in
 (async()=>{
@@ -2717,7 +2786,7 @@ async function enterVR(){
   if(!vrOK||starting||R.xr.isPresenting)return;starting=true;ensureAudio();
   try{
     const s=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor']});
-    await R.xr.setSession(s);vrLoadShow();
+    await R.xr.setSession(s);vrLoadShow();pickHook(s); // the trigger can open the audio file picker
     s.addEventListener('visibilitychange',()=>{menuOpen=s.visibilityState!=='visible';}); // the Quest menu blurs the session
     s.addEventListener('end',()=>{menuOpen=false;fadeLevel=0;fadeMesh.visible=false;});
     R.xr.setFoveation(0);
