@@ -2296,6 +2296,8 @@ return{body:tablet,update(now,dt){controls();followDot(dt);film(now,dt);}};
 const MOB={on:false,shown:false,jx:0,jy:0,jump:false,yaw:0,pitch:0,ground:false,el:null,ph:0,t:0,air:0,dip:0,src:null};
 (()=>{
   if(!(('ontouchstart' in window)||navigator.maxTouchPoints>0))return;
+  // headsets get VR controls; some phones also claim to support VR, so go by the device, not by that claim
+  if(/OculusBrowser|Quest|PicoBrowser|Pico /i.test(navigator.userAgent))return;
   MOB.on=true;
   const st=document.createElement('style');
   st.textContent=`#mob{position:fixed;inset:0;z-index:5;display:none;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
@@ -2332,6 +2334,11 @@ const MOB={on:false,shown:false,jx:0,jy:0,jump:false,yaw:0,pitch:0,ground:false,
   const jend=e=>{if(e.pointerId!==jp)return;jp=null;MOB.jump=false;jb.classList.remove('down');};
   jb.addEventListener('pointerup',jend);jb.addEventListener('pointercancel',jend);
   root.addEventListener('contextmenu',e=>e.preventDefault());
+  // phones only allow sound to start when a finger lifts, not when it first lands
+  for(const ev of['touchend','pointerup'])root.addEventListener(ev,first);
+  // switching apps mid-touch must not leave you walking or jumping
+  const letGo=()=>{lp=sp=jp=null;MOB.jx=MOB.jy=0;MOB.jump=false;knob.style.transform='';knob.classList.remove('drag');stick.classList.remove('on');jb.classList.remove('down');};
+  addEventListener('blur',letGo);document.addEventListener('visibilitychange',letGo);
 })();
 function mobShow(on){if(!MOB.el||MOB.shown===on)return;MOB.shown=on;MOB.el.style.display=on?'block':'none';if(!on){MOB.jx=MOB.jy=0;MOB.jump=false;}}
 function mobStep(dt){
@@ -2407,9 +2414,18 @@ async function enterVR(){
   starting=false;
 }
 if(navigator.xr){
-  navigator.xr.isSessionSupported('immersive-vr').then(ok=>{vrOK=ok;if(ok){MOB.on=false;mobShow(false);}}).catch(()=>{});
-  navigator.xr.addEventListener?.('sessiongranted',()=>{vrOK=true;enterVR();}); // arriving from another VR page: carry on in VR with no tap at all
+  navigator.xr.isSessionSupported('immersive-vr').then(ok=>{vrOK=ok&&!MOB.on;}).catch(()=>{});
+  navigator.xr.addEventListener?.('sessiongranted',()=>{vrOK=!MOB.on;enterVR();}); // arriving from another VR page: carry on in VR with no tap at all
 }
 addEventListener('click',e=>{if(e.target.closest&&(e.target.closest('#ui')||e.target.closest('#mob')))return;enterVR();}); // but not when tapping a recording download
-addEventListener('resize',()=>{if(!R.xr.isPresenting){cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();R.setSize(innerWidth,innerHeight);}});
+// fit the screen: wider view when a phone is held upright, sharper picture on phone screens
+function fit(){
+  if(R.xr.isPresenting)return;
+  const w=innerWidth,h=innerHeight;cam.aspect=w/h;
+  cam.fov=MOB.on&&w<h?Math.min(95,2*Math.atan(Math.tan(Math.PI/6)*h/w)*180/Math.PI):75;
+  cam.updateProjectionMatrix();R.setPixelRatio(MOB.on?Math.min(devicePixelRatio||1,1.5):1);R.setSize(w,h);
+}
+const refit=()=>{fit();setTimeout(fit,300);}; // iPhones report the old size for a moment after turning
+addEventListener('resize',refit);addEventListener('orientationchange',refit);visualViewport?.addEventListener('resize',refit);
+fit();
 </script></body></html>
