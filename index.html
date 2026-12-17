@@ -23,6 +23,7 @@ button:disabled{opacity:.6}
 <script src="assets1.js"></script>
 <script src="assets2.js"></script>
 <script src="assets3.js"></script>
+<script src="assets4.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/FBXLoader.js"></script>
@@ -194,7 +195,7 @@ const CFG=Object.assign({name:'APE',turn:'snap',angle:45,speed:120,haptic:2,rgb:
 if(!(CFG.haptic>=0&&CFG.haptic<=3))CFG.haptic=2;
 if(!Array.isArray(CFG.rgb)||CFG.rgb.length!==3||!CFG.rgb.every(v=>Number.isInteger(v)&&v>=0&&v<=9))CFG.rgb=[4,3,3];
 if(!SNAPS.includes(CFG.angle))CFG.angle=45;if(!SPEEDS.includes(CFG.speed))CFG.speed=120;if(CFG.turn!=='smooth')CFG.turn='snap';
-let SIZE=1,deathFade=0;
+let SIZE=1;
 
 /* ===== the baseplate: one big flat green plate to build on ===== */
 const PLATE=128,SPAWN=V(0,0,0);rig.position.copy(SPAWN);
@@ -371,9 +372,15 @@ function move(dt){
   const headWet=!FLY.on&&inWater(head()),bodyWet=!FLY.on&&inWater(head().add(V(0,-.45,0)));
   if(FLY.on)flyStep(dt);
   else if(headWet||bodyWet){ // swimming
-    vel.y-=9.8*dt*(headWet?.06:.35);vel.multiplyScalar(Math.exp(-(headWet?2.4:1.6)*dt));
+    // water always lifts you back up: under, you rise; at the top, you bob with your head just out
+    const top=surfaceAbove(bodyWet?head().add(V(0,-.45,0)):head()),want=top+.12*SIZE,hy=head().y;
+    if(headWet)vel.y+=Math.max(0,(3.2-Math.max(0,vel.y))*2.2)*dt; // floats up (not shot up)
+    else vel.y+=((want-hy)*14-vel.y*5)*dt; // a soft spring that keeps you floating
+    vel.multiplyScalar(Math.exp(-(headWet?2.4:1.6)*dt));
     for(const h of hands){if(!h.g.visible){h.swimPrev=null;continue;}const p=handPos(h),rel=p.clone().sub(rig.position);
-      if(inWater(p)&&h.swimPrev){const d=rel.clone().sub(h.swimPrev);vel.addScaledVector(d,-3.2); // push the water back, you go forward
+      if(inWater(p)&&h.swimPrev){const d=rel.clone().sub(h.swimPrev),push=d.clone().multiplyScalar(-3.2); // push the water back, you go forward
+        const fw=X(V(0,0,-1),wq(cam));fw.y=0;fw.normalize();const back=push.dot(fw);if(back<0)push.addScaledVector(fw,-back); // bringing your hands forward again never swims you backwards
+        vel.add(push);
         const sp=d.length()/Math.max(dt,1e-3);h.swimBuzz=(h.swimBuzz||0)-dt;
         if(sp>.25&&h.swimBuzz<=0){h.swimBuzz=.05;buzzH(h,Math.min(.45,.06+sp*.12),60);}} // a soft rumble through the stroke
       h.swimPrev=inWater(p)?rel:null;}
@@ -468,7 +475,8 @@ function move(dt){
     h.was=h.hit;
   }
   hands.forEach(h=>{h.m.visible=!avatar&&h.g.visible;if(h.last){h.m.position.copy(jiggle(h,dt));holdHandle(h,dt);}});
-  if(rig.position.y<-10||rig.position.y>400){rig.position.copy(SPAWN);vel.set(0,0,0);resetHands();}
+  if(rig.position.y<-8&&!FLY.on)die('out'); // fell off the map
+  else if(rig.position.y<-60||rig.position.y>400){rig.position.copy(SPAWN);vel.set(0,0,0);resetHands();}
 }
 // visual-only spring on the drawn hands; movement and collisions still use h.last
 const SPRING=28,DAMP=.35,MAXWOBBLE=.12;
@@ -962,10 +970,14 @@ const TEX={
 };
 const WATERTEX=(()=>{const cv=document.createElement('canvas');cv.width=cv.height=32;const g=cv.getContext('2d'),tex=new T.CanvasTexture(cv);
   tex.magFilter=T.NearestFilter;tex.minFilter=T.NearestFilter;tex.wrapS=tex.wrapT=T.RepeatWrapping;
-  tex.paint=t=>{for(let y=0;y<32;y++)for(let x=0;x<32;x++){
-      const w=Math.sin((x*.55+t*1.1))+Math.sin((y*.7-t*.8))+Math.sin((x+y)*.35+t*.6)+Math.sin((x-y)*.5-t*.9); // a few slow waves crossing
-      const k=w>2.1?3:w>1.2?2:w>-1.6?1:0; // stepped into pixel bands
-      g.fillStyle=['#2f6fb8','#3a82cc','#5299d8','#86c2ec'][k];g.fillRect(x,y,1,1);}
+  const P=Math.PI*2/32,K=new Uint8Array(32*32),COL=['#2e6db5','#3679c2','#3f86cd']; // three close blues, no white
+  tex.paint=t=>{
+    for(let y=0;y<32;y++)for(let x=0;x<32;x++){ // two long, slow swells (they wrap, so blocks join without seams)
+      const w=Math.sin(P*(2*x+y)+t*1.1)+.8*Math.sin(P*(x-2*y)-t*.8)+.35*Math.sin(P*3*y+t*.6);
+      K[y*32+x]=w>1.1?2:w>-.7?1:0;}
+    for(let y=0;y<32;y++)for(let x=0;x<32;x++){ // tidy: a lone pixel takes its neighbours' colour, so there are bands, not dots
+      const k=K[y*32+x],n=[K[y*32+(x+1&31)],K[y*32+(x+31&31)],K[(y+1&31)*32+x],K[(y+31&31)*32+x]];
+      g.fillStyle=COL[n.filter(v=>v===k).length===0?n.sort((a,b)=>n.filter(v=>v===b).length-n.filter(v=>v===a).length)[0]:k];g.fillRect(x,y,1,1);}
     tex.needsUpdate=true;};
   tex.paint(0);return tex;})();
 const BTYPES=[ // name, look, what it sounds like when you tap it
@@ -1269,6 +1281,109 @@ function clearBuild(){
   hands.forEach(h=>{h.drag=null;});SEL.o=null;growing.length=0;
   for(const c of [...BUILD.cells.values()])dropCell(c);
   BUILD.meshes.forEach((m,t)=>drawType(t));saveBuild();
+}
+/* ===== Death (brought back from the old game): fall off the map and "YOU DIED" slams in, the letters drop one by one,
+   the screen fades to black, and you're back at the start. No flashes and no camera shake, so it's easy on the eyes. ===== */
+const DEATH={text:.35,hold:3,out:.7,black:.9,in:.8}; // words appear / stay / fade to black / stay black / fade back in (seconds)
+const death={state:'alive',t:0,why:'',sfx:false,count:0};
+const FALL_LEAD=.6,FALL_STAGGER=.1; // the letters start dropping this long before the fade, one every FALL_STAGGER seconds
+let deathFade=0;
+const DIED='YOU DIED',diedText=new T.Group(),diedLetters=[];
+diedText.visible=false;scene.add(diedText);
+function buildDied(){
+  for(const l of diedLetters){diedText.remove(l.mesh);l.mesh.geometry.dispose();l.mesh.material.map.dispose();l.mesh.material.dispose();}
+  diedLetters.length=0;
+  const m=document.createElement('canvas').getContext('2d');m.font='150px PixelGame,sans-serif';
+  const chars=[...DIED],adv=chars.map(ch=>m.measureText(ch).width),total=adv.reduce((s,v)=>s+v,0);
+  let x=-total/2;
+  chars.forEach((ch,i)=>{
+    if(ch!==' '){
+      const cw=Math.ceil(adv[i]+60),cv=document.createElement('canvas');cv.width=cw;cv.height=256;
+      const c=cv.getContext('2d');c.font='150px PixelGame,sans-serif';c.textAlign='center';c.textBaseline='middle';
+      c.shadowColor='#000';c.shadowBlur=24;c.fillStyle='#000';c.fillText(ch,cw/2+4,138);
+      c.shadowColor='#ff1a1a';c.shadowBlur=18;c.fillStyle='#c01414';c.fillText(ch,cw/2,128);
+      const mesh=new T.Mesh(new T.PlaneGeometry(cw/256,1),new T.MeshBasicMaterial({map:new T.CanvasTexture(cv),transparent:true,depthTest:false,depthWrite:false,fog:false}));
+      mesh.renderOrder=998;mesh.frustumCulled=false;
+      const home=V((x+adv[i]/2)/256,0,0);mesh.position.copy(home);diedText.add(mesh);
+      diedLetters.push({mesh,home,i:diedLetters.length,dir:diedLetters.length%2?1:-1});
+    }
+    x+=adv[i];
+  });
+}
+buildDied();document.fonts.load('150px PixelGame').then(buildDied);
+/* dark red pixel veins: they creep in from the corners and edges of your view while you're dead, swallow the whole view
+   as it fades out, then melt away in the dark before you come back. Slow and steady: nothing flickers. */
+const VEINS=(()=>{
+  const N=96,data=new Uint8Array(N*N*4),reach=new Float32Array(N*N).fill(1);
+  const walk=(x,y,dx,dy,len,start,width)=>{ // one vein: a wobbly path inward that sometimes splits
+    for(let i=0;i<len;i++){
+      const r=start+i/220;if(r>=.995)return;
+      for(let w=0;w<width;w++){const px=Math.round(x+(Math.abs(dx)<Math.abs(dy)?w:0)),py=Math.round(y+(Math.abs(dx)<Math.abs(dy)?0:w));
+        if(px>=0&&py>=0&&px<N&&py<N){const k=py*N+px;reach[k]=Math.min(reach[k],r);}}
+      const a=Math.atan2(dy,dx)+(Math.random()-.5)*.9;dx=Math.cos(a);dy=Math.sin(a);
+      // keep heading inward, roughly
+      const cx=N/2-x,cy=N/2-y,cl=Math.hypot(cx,cy)||1;dx=dx*.8+cx/cl*.2;dy=dy*.8+cy/cl*.2;const l=Math.hypot(dx,dy);dx/=l;dy/=l;
+      x+=dx;y+=dy;
+      if(Math.random()<.045&&len-i>12){const b=Math.atan2(dy,dx)+(Math.random()<.5?1:-1)*(.6+Math.random()*.6);walk(x,y,Math.cos(b),Math.sin(b),(len-i)*.6,r,Math.max(1,width-1));}
+    }};
+  for(const[x,y]of[[0,0],[N-1,0],[0,N-1],[N-1,N-1]])for(let k=0;k<3;k++){const a=Math.atan2(N/2-y,N/2-x)+(k-1)*.45;walk(x,y,Math.cos(a),Math.sin(a),70+Math.random()*30,0,2);} // corners: thick ones
+  for(let i=0;i<16;i++){const side=i%4,u=.15+Math.random()*.7;const[x,y]=[[u*N,0],[N-1,u*N],[u*N,N-1],[0,u*N]][side];walk(x,y,N/2-x,N/2-y,40+Math.random()*40,.08+Math.random()*.1,1);} // edges: thinner, a moment later
+  for(let y=0;y<N;y++)for(let x=0;x<N;x++){const k=y*N+x,edge=Math.min(x,y,N-1-x,N-1-y)/(N/2);
+    data[k*4]=Math.round(reach[k]*255);data[k*4+1]=Math.round(Math.min(1,edge*.92+Math.random()*.08)*255);data[k*4+2]=Math.round(Math.random()*255);data[k*4+3]=255;}
+  const tex=new T.DataTexture(data,N,N,T.RGBAFormat);tex.magFilter=tex.minFilter=T.NearestFilter;tex.needsUpdate=true;
+  const m=new T.Mesh(new T.PlaneGeometry(.74,.74),new T.ShaderMaterial({transparent:true,depthTest:false,depthWrite:false,
+    uniforms:{map:{value:tex},grow:{value:0},fill:{value:0},alpha:{value:1}},
+    vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+    fragmentShader:`uniform sampler2D map;uniform float grow,fill,alpha;varying vec2 vUv;
+      void main(){vec4 t=texture2D(map,vUv);vec3 c;
+        if(t.r<grow)c=mix(vec3(.55,.03,.03),vec3(.3,0.,0.),t.b); // a vein pixel
+        else if(t.g<fill)c=vec3(.2,0.,0.)+vec3(.06,0.,0.)*t.b; // the red taking over
+        else discard;
+        gl_FragColor=vec4(c,alpha);}`}));
+  m.position.z=-.3;m.renderOrder=1001;m.frustumCulled=false;m.visible=false;cam.add(m);
+  return m;})();
+function veinsSet(grow,fill,alpha){const u=VEINS.material.uniforms;u.grow.value=grow;u.fill.value=fill;u.alpha.value=alpha;VEINS.visible=alpha>.01&&(grow>.001||fill>.001);}
+function playDied(){
+  const list=AC&&SFX.died;if(!list||!list.length)return;
+  const src=AC.createBufferSource(),g=AC.createGain();src.buffer=list[0];g.gain.value=.9;src.connect(g);g.connect(MIX);src.start();
+}
+function die(why){
+  if(death.state!=='alive'||!R.xr.isPresenting)return false;
+  death.state='dying';death.t=0;death.why=why||'';death.sfx=false;death.count++;
+  for(const h of hands){unheld(h);h.drag=null;h.stick=null;h.gst=0;}MENU.open=0;kbClose();spkClose();
+  if(vel.length()>2)vel.setLength(2); // you keep drifting down a little, then hang there (gentle on the stomach)
+  return true;
+}
+function deathUpdate(dt){
+  const d=death;d.t+=dt;
+  const tText=DEATH.text,tOut=tText+DEATH.hold,tBlack=tOut+DEATH.out,tBack=tBlack+DEATH.black;
+  vel.multiplyScalar(Math.exp(-1.6*dt));rig.position.addScaledVector(vel,dt);rig.updateMatrixWorld(true);
+  if(!d.sfx&&d.t>=tText-.2){d.sfx=true;playDied();} // the clip swells for a moment first, so it starts a little early
+  if(d.t>=tText&&d.t<tBlack){
+    const k=d.t-tText,cp=head(),camQ=wq(cam);
+    if(!diedText.visible)d.textQ=camQ.clone();else d.textQ.slerp(camQ,1-Math.exp(-5*dt)); // the words follow your view, softly
+    diedText.visible=true;diedText.quaternion.copy(d.textQ);diedText.position.copy(cp).add(X(V(0,.12,-2.4),d.textQ));
+    const slam=k<.12?3.4-2.4*Math.pow(k/.12,2):1+.18*Math.exp(-(k-.12)*12)*Math.cos((k-.12)*30); // slams in big and settles
+    diedText.scale.setScalar(.48*slam);
+    const t0=tOut-FALL_LEAD;
+    for(const L of diedLetters){
+      const tau=d.t-(t0+L.i*FALL_STAGGER);
+      if(tau<=0){L.mesh.position.copy(L.home);L.mesh.rotation.set(0,0,0);continue;}
+      L.mesh.position.set(L.home.x+L.dir*.35*tau,L.home.y-5*tau*tau,0);L.mesh.rotation.set(0,0,L.dir*tau*2.4);
+    }
+  }
+  deathFade=d.t>tOut?Math.min(1,(d.t-tOut)/DEATH.out):0; // fade to black...
+  { // veins: creep in from the edges while the words are up, take over as it fades out, then melt away in the dark
+    const sm=x=>{x=Math.min(1,Math.max(0,x));return x*x*(3-2*x);};
+    if(d.t<tOut)veinsSet(.13*Math.pow(sm(d.t/tOut),.8),0,1); // stays round the edges
+    else if(d.t<tBlack){const u=sm((d.t-tOut)/DEATH.out);veinsSet(.13+.87*u,u*1.15,1);}
+    else veinsSet(1,1.15,1-sm((d.t-tBlack)/(DEATH.black*.8)));}
+  if(d.t>=tBack)respawn(); // ...and back to the start
+}
+function respawn(){
+  rig.position.copy(SPAWN);vel.set(0,0,0);resetHands();FLY.on=false;
+  for(const L of diedLetters){L.mesh.position.copy(L.home);L.mesh.rotation.set(0,0,0);}
+  diedText.visible=false;veinsSet(0,0,0);death.state='alive';deathFade=1; // then it fades back in
 }
 function playSet(on){
   PLAY.on=on;
@@ -2519,7 +2634,7 @@ function film(now,dt){
   const body=full&&avatar&&avatar.mesh,hidden=body&&body.ghost.material; // show the whole ape: dress up the full-body shadow copy
   if(body){body.ghost.material=body.material;body.visible=false;}
   R.xr.enabled=false;R.shadowMap.autoUpdate=false;
-  {const fv=fadeMesh.visible;fadeMesh.visible=false;R.setRenderTarget(shot);R.render(scene,lens);fadeMesh.visible=fv;}
+  {const fv=fadeMesh.visible,vv=VEINS.visible;fadeMesh.visible=VEINS.visible=false;R.setRenderTarget(shot);R.render(scene,lens);fadeMesh.visible=fv;VEINS.visible=vv;}
   if(recorder&&!pending&&now>=nextGrab){nextGrab=Math.max(nextGrab+1000/30,now);grab();}
   R.setRenderTarget(target);R.xr.enabled=xr;R.shadowMap.autoUpdate=shadows;
   tablet.visible=shown;recDot.visible=dot;
@@ -2536,7 +2651,9 @@ return{body:tablet,update(now,dt){controls();followDot(dt);film(now,dt);}};
 prev=0;
 R.setAnimationLoop(t=>{
   const dt=Math.min((t-prev)/1000,1/24)||0;prev=t;
-  if(R.xr.isPresenting&&!vrLoadUpdate(dt)){flyToggle();turn(dt);move(dt);tether();pose(dt);mouthUpdate(dt);buildUpdate(dt);waterUpdate(dt);hlSync();TABLET.update(t,dt);}
+  if(R.xr.isPresenting&&!vrLoadUpdate(dt)){
+    if(death.state==='dying'){deathUpdate(dt);pose(dt);mouthUpdate(dt);TABLET.update(t,dt);} // no moving, building or menus while you're dead
+    else{flyToggle();turn(dt);move(dt);tether();pose(dt);mouthUpdate(dt);buildUpdate(dt);waterUpdate(dt);hlSync();TABLET.update(t,dt);if(deathFade>0)deathFade=Math.max(0,deathFade-dt/DEATH.in);}}
   sunFollow(R.xr.isPresenting?head():cam.getWorldPosition(V()));aoUpdate(performance.now());
   R.render(scene,cam);
 });
@@ -2560,4 +2677,5 @@ if(navigator.xr){
 }
 addEventListener('click',e=>{if(e.target.closest&&e.target.closest('#ui'))return;enterVR();}); // but not when tapping a recording download
 addEventListener('resize',()=>{if(!R.xr.isPresenting){cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();R.setSize(innerWidth,innerHeight);}});
+SOUNDS.died=[A[13]];
 </script></body></html>
