@@ -1515,6 +1515,7 @@ const easeOut=t=>1-Math.pow(1-t,3);
 function gripOf(h){const b=h.src&&h.src.gamepad&&h.src.gamepad.buttons;return!!(b&&b[1]&&b[1].pressed);}
 const handWorld=h=>h.g.getWorldPosition(V(0,0,0));
 function fingerTip(h){ // the end of your index finger (the ape's), or a point just ahead of the controller
+  if(typeof POKE!=='undefined'&&POKE&&MOBILE.on)return POKE.p.clone(); // a phone tap on the panel
   const r=h.side&&rigs[h.side];
   if(r&&avatar){const b=r.fingers[0][1].b;b.updateWorldMatrix(true,false);const end=b.children[0];if(end){end.updateWorldMatrix(true,false);return wp(end);}
     const prev=r.fingers[0][0].b;return wp(b).add(wp(b).sub(wp(prev)).multiplyScalar(.8));}
@@ -2166,7 +2167,7 @@ function tabsUpdate(k,other){
 function menuUpdate(dt){
   if(PLAY.on)MENU.owner=null;
   const busy=MENU.touch||hands.some(h=>h.held&&h.held.fromMenu&&h.held.age<.3);
-  if(!PLAY.on)gestureUpdate(dt); // playing: the palm-fist-open gesture isn't even watched, so no buzz and no flash of the panel
+  if(!PLAY.on&&!MOBILE.on)gestureUpdate(dt); // playing: the palm-fist-open gesture isn't even watched, so no buzz and no flash of the panel
   // it stays open while that palm faces up; turn the hand over (or lose the controller) for a moment and it rolls back up
   if(MENU.owner){if((palmUp(MENU.owner)<-.5||!MENU.owner.g.visible)&&!busy){MENU.lostT+=dt;if(MENU.lostT>.35)MENU.owner=null;}else MENU.lostT=0;}
   MENU.open=Math.max(0,Math.min(1,MENU.open+(MENU.owner?dt/.4:-dt/.25)));
@@ -2932,6 +2933,60 @@ const MCAM=new T.PerspectiveCamera(68,innerWidth/innerHeight,.05,400);
 const mobUA=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)||matchMedia('(pointer: coarse)').matches;
 const isHeadset=/OculusBrowser|Quest|Pico|Wolvic/i.test(navigator.userAgent),isIPhone=/iPhone|iPod/.test(navigator.userAgent);
 function groundAt(x,z,fromY){const h=cast(V(x,fromY,z),.02,V(0,-1,0),fromY+3);return h?h.point.y:null;}
+// building on a phone: the panel opens in front of your ape and the camera moves to it; pick a block (or a tab),
+// then tap anywhere to place it. Press and hold a block to select it: drag its yellow handles to stretch it.
+const MPOWN={g:new T.Object3D(),side:null}; // stands in for "the hand holding the panel"
+scene.add(MPOWN.g);
+function mobPanel(open){
+  const M=MOBILE;M.panel=open;
+  if(open){const FF=V(-Math.sin(M.face),0,-Math.cos(M.face)),p=head().addScaledVector(FF,.48).add(V(0,-.2,0));MPOWN.g.position.copy(p);MPOWN.g.updateMatrixWorld(true);
+    MENU.owner=MPOWN;MENU.set=null;if(MENU.tab!=='build'&&MENU.tab!=='stairs'&&MENU.tab!=='select'&&MENU.tab!=='wiring')MENU.tab='build';drawTabs();}
+  else{MENU.owner=null;}
+  const b=document.getElementById('mpanel');if(b)b.textContent=open?'CLOSE':'BLOCKS';
+}
+function mobHold(t,shape){MOBILE.hold=t==null?null:{t,shape};const c=document.getElementById('mhold');if(!c)return;
+  c.style.display=t==null?'none':'flex';if(t!=null)c.firstChild.textContent='PLACING: '+BTYPES[t].name+(shape?' STAIRS':'');}
+const RC=new T.Raycaster();
+function mobRay(x,y){RC.setFromCamera(new T.Vector2(x/innerWidth*2-1,-(y/innerHeight)*2+1),MCAM);return RC.ray;}
+function mobWorldHit(ray){const h=cast(ray.origin.clone(),.003,ray.direction.clone(),40);return h;}
+function mobCellAt(ray){const h=mobWorldHit(ray);if(!h)return null;const p=h.point.clone().addScaledVector(h.normal,-.01);return BUILD.cells.get(cellKey(Math.floor(p.x/BLOCK),Math.floor(p.y/BLOCK),Math.floor(p.z/BLOCK)));}
+function mobPlace(ray){
+  const H=MOBILE.hold,h=mobWorldHit(ray);if(!H||!h)return;
+  const p=h.point.clone().addScaledVector(h.normal,BLOCK*.5),x=Math.floor(p.x/BLOCK),y=Math.floor(p.y/BLOCK),z=Math.floor(p.z/BLOCK);
+  if(y<0||BUILD.cells.has(cellKey(x,y,z)))return;
+  const r=rig.position,inside=(x+.5)*BLOCK-r.x,iz=(z+.5)*BLOCK-r.z;if(Math.hypot(inside,iz)<.32&&(y+1)*BLOCK>r.y&&y*BLOCK<r.y+MOBILE.H)return; // not inside your own ape
+  const c=placeBlock(x,y,z,H.t,false);if(!c)return;
+  if(H.shape){c.shape=H.shape;const e=MCAM.position;c.face=Math.round(Math.atan2(e.x-(x+.5)*BLOCK,e.z-(z+.5)*BLOCK)/(Math.PI/2))&3;setBox(c);} // stairs: low step toward you
+  drawType(c.t);saveBuild();thud(2,c.box.pos,1);navigator.vibrate?.(15);
+}
+function mobSelect(o){MOBILE.sel=o;SEL.o=o;const b=document.getElementById('msel');if(b)b.style.display=o?'flex':'none';if(!o){SEL.glow.visible=false;SEL.ring.visible=false;SEL.ball.visible=false;for(const m of SEL.handles)m.visible=false;}}
+function mobSelDraw(){ // the yellow handles round the selected object (like VR, without the hand)
+  const o=MOBILE.sel;if(!o)return;if(o.dead||!cellsOf(o).length){mobSelect(null);return;}
+  const B=bounds(o),lo=V(B.x0*BLOCK,B.y0*BLOCK,B.z0*BLOCK),hi=V((B.x1+1)*BLOCK,(B.y1+1)*BLOCK,(B.z1+1)*BLOCK),c=lo.clone().add(hi).multiplyScalar(.5),sz=hi.clone().sub(lo);
+  SEL.o=o;SEL.glow.visible=true;SEL.glow.position.copy(c);SEL.glow.scale.copy(sz).addScalar(.006);SEL.ring.visible=false;SEL.ball.visible=false;
+  const D=MOBILE.drag;
+  for(const m of SEL.handles){const d=m.userData.d;m.visible=!(m.userData.ax===1&&BTYPES[o.t].name==='TRAPDOOR')&&!o.path;
+    m.position.set(c.x+d[0]*(sz.x/2+.12*SIZE),c.y+d[1]*(sz.y/2+.12*SIZE),c.z+d[2]*(sz.z/2+.12*SIZE));
+    const on=D&&D.ax===m.userData.ax&&D.sg===m.userData.sg;m.scale.setScalar(.12*SIZE*(on?1.3:1));m.material.color.setHex(on?0xffffff:0xffe27a);} // big enough for a thumb
+}
+function mobHandleAt(x,y){let best=null,bd=46;for(const m of SEL.handles){if(!m.visible)continue;const q=m.position.clone().project(MCAM);if(q.z>1)continue;
+  const sx=(q.x+1)/2*innerWidth,sy=(1-q.y)/2*innerHeight,d=Math.hypot(sx-x,sy-y);if(d<bd){bd=d;best=m;}}return best;}
+const TOUCHH={g:new T.Object3D(),drag:null,src:null}; // stands in for "the hand dragging a handle"
+function mobDragTo(ray){ // the point along the handle's line that's closest to where your finger points
+  const D=TOUCHH.drag,a=D.axisDir,w0=ray.origin.clone().sub(D.p0),b=a.dot(ray.direction),dd=a.dot(w0),e=ray.direction.dot(w0),den=1-b*b;
+  const t=den<1e-4?0:(dd-b*e)/den;return D.p0.clone().addScaledVector(a,t);}
+// poking the panel with a pretend fingertip (for the colour and settings pages)
+let POKE=null;
+function mobPanelTap(x,y){
+  const ray=mobRay(x,y);RC.ray.copy(ray);
+  const tabHit=RC.intersectObjects(TABART.map(a=>a.m),false)[0];
+  if(tabHit){const a=TABART.find(a=>a.m===tabHit.object);if(a&&a.id!==MENU.tab){MENU.tab=a.id;MENU.pick=null;MENU.scrollV=0;MENU.scroll=0;MENU.maxScroll=MENU.maxScrolls[MENU.tab]||0;drawTabs();playClip('grab');}return;}
+  if(MENU.tab==='build'||MENU.tab==='stairs'){const hit=RC.intersectObjects(MENU.items.filter(m=>m.visible&&m.scale.x>.035),true)[0];
+    if(hit){let m=hit.object;while(m&&!MENU.items.includes(m))m=m.parent;if(m){mobHold(m.userData.i,m.userData.stairs?'stairs':undefined);mobPanel(false);playClip('grab');}}return;}
+  // other pages: press the spot with a pretend finger for a moment
+  const g=MENU.g,n=V(0,0,1).applyQuaternion(g.quaternion),pt=ray.intersectPlane(new T.Plane().setFromNormalAndCoplanarPoint(n,g.position),V());
+  if(pt)POKE={base:pt,n,t:0,p:pt.clone().addScaledVector(n,.04)};}
+function pokeUpdate(dt){if(!POKE)return;POKE.t+=dt;const k=POKE.t;POKE.p.copy(POKE.base).addScaledVector(POKE.n,k<.05?.04:k<.16?-.004:.06);if(k>.26)POKE=null;}
 function startMobile(){
   if(MOBILE.on||R.xr.isPresenting)return;MOBILE.on=true;ensureAudio();
   if(mobUA){try{const d=document.documentElement,fs=d.requestFullscreen||d.webkitRequestFullscreen;const r=fs&&fs.call(d);if(r&&r.then)r.then(()=>screen.orientation?.lock?.('landscape')?.catch?.(()=>{})).catch(()=>{});}catch(e){}}
@@ -2950,22 +3005,50 @@ function mobUI(){
   #mjump.down{transform:scale(.92);background:#ffe08a}
   #mnet{position:absolute;left:max(14px,env(safe-area-inset-left));top:max(12px,env(safe-area-inset-top));color:#eef6ee;font-size:16px;text-shadow:0 2px 4px rgba(0,0,0,.6)}
   #mfade{position:absolute;inset:0;background:#000;opacity:0}
+  #mpanel{position:absolute;right:max(30px,env(safe-area-inset-right));bottom:146px;min-width:88px;height:46px;border-radius:23px;background:rgba(16,38,28,.78);color:#ffc83d;border:3px solid #ffc83d;font:inherit;font-size:17px;pointer-events:auto;touch-action:none;padding:0 14px}
+  #mhold,#msel{position:absolute;left:50%;top:max(12px,env(safe-area-inset-top));transform:translateX(-50%);display:none;align-items:center;gap:10px;background:rgba(16,38,28,.82);border:2px solid #ffc83d;border-radius:20px;padding:6px 8px 6px 16px;color:#fff;font-size:15px;pointer-events:auto}
+  #mhold button,#msel button{font:inherit;font-size:14px;border:0;border-radius:14px;padding:7px 12px 5px;background:#ffc83d;color:#173b2c}
+  #msel .del{background:#e0483d;color:#fff}
   #mhint{position:absolute;left:50%;bottom:max(22px,env(safe-area-inset-bottom));transform:translateX(-50%);text-align:center;line-height:1.6;color:rgba(238,246,238,.8);font-size:14px;text-shadow:0 2px 4px rgba(0,0,0,.6);transition:opacity 1s}`;
   document.head.appendChild(css);
-  const ui=document.createElement('div');ui.id='mui';ui.innerHTML='<div id="mfade"></div><div id="mjoy"><div id="mknob"></div></div><button id="mjump" aria-label="Jump">JUMP</button><div id="mnet"></div><div id="mhint">'+(mobUA?'LEFT THUMB: MOVE · DRAG: LOOK':'WASD: MOVE · SPACE: JUMP · DRAG: LOOK')+(isIPhone&&!navigator.standalone?'<br>FOR FULL SCREEN: SHARE → ADD TO HOME SCREEN':'')+'</div>';document.body.appendChild(ui);
+  const ui=document.createElement('div');ui.id='mui';ui.innerHTML='<div id="mfade"></div><div id="mjoy"><div id="mknob"></div></div><button id="mjump" aria-label="Jump">JUMP</button><button id="mpanel">BLOCKS</button><div id="mhold"><span></span><button>STOP</button></div><div id="msel"><span>SELECTED</span><button class="del">DELETE</button><button class="ok">DONE</button></div><div id="mnet"></div><div id="mhint">'+(mobUA?'LEFT THUMB: MOVE · DRAG: LOOK':'WASD: MOVE · SPACE: JUMP · DRAG: LOOK')+(isIPhone&&!navigator.standalone?'<br>FOR FULL SCREEN: SHARE → ADD TO HOME SCREEN':'')+'</div>';document.body.appendChild(ui);
   setTimeout(()=>{const h=document.getElementById('mhint');if(h)h.style.opacity=0;},isIPhone?9000:6000);
   const cv=R.domElement;cv.style.touchAction='none';
   const joy=document.getElementById('mjoy'),knob=document.getElementById('mknob'),jump=document.getElementById('mjump');
   if(!mobUA)jump.style.display='none';
+  document.getElementById('mpanel').addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();mobPanel(!MOBILE.panel);playClip(MOBILE.panel?'grab':'release');});
+  document.querySelector('#mhold button').addEventListener('pointerdown',e=>{e.stopPropagation();mobHold(null);});
+  document.querySelector('#msel .ok').addEventListener('pointerdown',e=>{e.stopPropagation();mobSelect(null);});
+  document.querySelector('#msel .del').addEventListener('pointerdown',e=>{e.stopPropagation();const o=MOBILE.sel;if(!o)return;const cs=cellsOf(o);cs.forEach(c=>dropCell(c));o.dead=true;new Set(cs.map(c=>c.t)).forEach(t=>drawType(t));saveBuild();mobSelect(null);playClip('release');});
   let jid=null,jx=0,jy=0;const looks=new Map();
+  const panelHit=(x,y)=>{if(!MOBILE.panel||MENU.open<.9)return null;const ray=mobRay(x,y),g=MENU.g,n=V(0,0,1).applyQuaternion(g.quaternion),pl=new T.Plane().setFromNormalAndCoplanarPoint(n,g.position),pt=ray.intersectPlane(pl,V());
+    if(!pt)return null;const l=g.worldToLocal(pt.clone());return Math.abs(l.x)<MENU.W/2+TW+.02&&Math.abs(l.y)<MENU.H/2+.02?{pt,l,n}:null;};
   cv.addEventListener('pointerdown',e=>{
-    if(e.pointerType!=='mouse'&&jid===null&&e.clientX<innerWidth*.45&&e.clientY>innerHeight*.3){jid=e.pointerId;jx=e.clientX;jy=e.clientY;joy.style.left=jx+'px';joy.style.top=jy+'px';joy.style.display='block';knob.style.transform='';}
-    else looks.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    const x=e.clientX,y=e.clientY;
+    if(e.pointerType!=='mouse'&&jid===null&&x<innerWidth*.45&&y>innerHeight*.3&&!MOBILE.panel){jid=e.pointerId;jx=x;jy=y;joy.style.left=jx+'px';joy.style.top=jy+'px';joy.style.display='block';knob.style.transform='';}
+    else{const L={x,y,x0:x,y0:y,t0:performance.now(),mode:'look'};
+      const ph=panelHit(x,y);
+      if(ph){L.mode='panel';L.ly=ph.l.y;}
+      else if(MOBILE.sel){const hd=mobHandleAt(x,y);if(hd){L.mode='handle';const o=MOBILE.sel,cs=cellsOf(o)[0],a=V(0,0,0);a.setComponent(hd.userData.ax,1);
+        TOUCHH.drag={o,ax:hd.userData.ax,sg:hd.userData.sg,p0:hd.position.clone(),n:0,col:cs?.col,nc:cs?.nc,axisDir:a};MOBILE.drag=TOUCHH.drag;playClip('grab');}}
+      if(L.mode==='look'&&!MOBILE.panel)L.hold=setTimeout(()=>{if(Math.hypot(L.x-L.x0,L.y-L.y0)<12){const c=mobCellAt(mobRay(L.x,L.y));if(c){mobSelect(c.o);navigator.vibrate?.(30);playClip('grab');L.mode='done';}}},450); // press and hold: select
+      looks.set(e.pointerId,L);}
     cv.setPointerCapture?.(e.pointerId);});
   cv.addEventListener('pointermove',e=>{
     if(e.pointerId===jid){let dx=e.clientX-jx,dy=e.clientY-jy;const l=Math.hypot(dx,dy),m=60;if(l>m){dx*=m/l;dy*=m/l;}knob.style.transform=`translate(${dx}px,${dy}px)`;MOBILE.joy.x=dx/m;MOBILE.joy.y=dy/m;return;}
-    const L=looks.get(e.pointerId);if(!L)return;const k=mobUA?.006:.005;MOBILE.cy-=(e.clientX-L.x)*k;MOBILE.cp=Math.max(-.35,Math.min(1.25,MOBILE.cp+(e.clientY-L.y)*k));L.x=e.clientX;L.y=e.clientY;});
-  const up=e=>{if(e.pointerId===jid){jid=null;MOBILE.joy.x=MOBILE.joy.y=0;joy.style.display='none';}looks.delete(e.pointerId);};
+    const L=looks.get(e.pointerId);if(!L)return;
+    if(L.mode==='panel'){const ph=panelHit(e.clientX,e.clientY);if(ph){const dy=ph.l.y-L.ly;MENU.scroll+=dy;MENU.scrollV=dy*60;L.ly=ph.l.y;}}
+    else if(L.mode==='handle'){dragUpdate(TOUCHH,mobDragTo(mobRay(e.clientX,e.clientY)));}
+    else if(L.mode==='look'){const k=mobUA?.006:.005;MOBILE.cy-=(e.clientX-L.x)*k;MOBILE.cp=Math.max(-.35,Math.min(1.25,MOBILE.cp+(e.clientY-L.y)*k));}
+    L.x=e.clientX;L.y=e.clientY;});
+  const up=e=>{if(e.pointerId===jid){jid=null;MOBILE.joy.x=MOBILE.joy.y=0;joy.style.display='none';}
+    const L=looks.get(e.pointerId);looks.delete(e.pointerId);if(!L)return;clearTimeout(L.hold);
+    const tap=performance.now()-L.t0<350&&Math.hypot(L.x-L.x0,L.y-L.y0)<12;
+    if(L.mode==='handle'){TOUCHH.drag=null;MOBILE.drag=null;saveBuild();playClip('release');return;}
+    if(!tap||e.type==='pointercancel')return;
+    if(L.mode==='panel'){mobPanelTap(L.x,L.y);return;}
+    if(L.mode==='look'){if(MOBILE.panel){mobPanel(false);return;} // tap outside the panel: close it
+      if(MOBILE.hold)mobPlace(mobRay(L.x,L.y));else if(MOBILE.sel)mobSelect(null);}};
   cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
   jump.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();MOBILE.jumpHeld=true;MOBILE.jumpQ=.2;jump.classList.add('down');});
   const jup=e=>{MOBILE.jumpHeld=false;jump.classList.remove('down');};jump.addEventListener('pointerup',jup);jump.addEventListener('pointercancel',jup);jump.addEventListener('pointerleave',jup);
@@ -2979,7 +3062,7 @@ function mobileUpdate(dt){
   const M=MOBILE,K=M.keys;
   // what you're asking for: stick (or keys), turned by where the camera faces
   let jx=M.joy.x,jy=M.joy.y;if(K.KeyA||K.ArrowLeft)jx-=1;if(K.KeyD||K.ArrowRight)jx+=1;if(K.KeyW||K.ArrowUp)jy-=1;if(K.KeyS||K.ArrowDown)jy+=1;
-  let amt=Math.min(1,Math.hypot(jx,jy));if(amt<.12)amt=0;
+  let amt=Math.min(1,Math.hypot(jx,jy));if(amt<.12||M.panel)amt=0;
   const cf=V(-Math.sin(M.cy),0,-Math.cos(M.cy)),cr=V(Math.cos(M.cy),0,-Math.sin(M.cy));
   const want=cr.clone().multiplyScalar(jx).addScaledVector(cf,-jy);if(want.lengthSq()>1e-6)want.normalize();
   const eye=head(),bodyP=eye.clone().add(V(0,-.45,0)),wet=inWater(bodyP),headWet=inWater(eye);
@@ -2992,7 +3075,19 @@ function mobileUpdate(dt){
   hv.lerp(goalV,1-Math.exp(-grip*dt));vel.x=hv.x;vel.z=hv.z;
   // vertical
   M.jumpQ=Math.max(0,M.jumpQ-dt);M.coyote=M.ground?.12:Math.max(0,M.coyote-dt);
-  if(wet){
+  // climbing: walk into a wall and you go up it, hand over hand; at the top you pull yourself over; jump to push off
+  if(amt>.3||M.climb){const look=amt>.3?want:V(-M.wallN.x,0,-M.wallN.z);
+    for(const hy of[.45,.25,.65]){const o=rig.position.clone().add(V(0,hy,0)),hit=cast(o,.12,look,.42);
+      if(hit&&Math.abs(hit.normal.y)<.5){M.wallN=V(hit.normal.x,0,hit.normal.z).normalize();M.wallT=performance.now();M.wallP=hit.point.clone();break;}}} // feel ahead for a wall at chest height
+  const wallNow=M.wallN&&performance.now()-M.wallT<140,into=wallNow&&amt>.3?want.dot(M.wallN):0;
+  if(!wet&&!M.panel&&wallNow&&into<-.45){if(!M.climb){M.climb=true;M.hands.forEach(H=>{H.plant=null;H.swing=null;});}}
+  else if(M.climb&&(!wallNow||amt<.2)){M.climb=false;if(!wallNow&&amt>.3){vel.y=Math.max(vel.y,2.6);vel.x+=want.x*1.4;vel.z+=want.z*1.4;}} // over the top
+  if(M.climb){
+    const side=want.clone().addScaledVector(M.wallN,-want.dot(M.wallN)); // sideways along the wall
+    vel.x=-M.wallN.x*.7+side.x*1.1;vel.z=-M.wallN.z*.7+side.z*1.1;vel.y=1.9*amt;
+    {let d=Math.atan2(M.wallN.x,M.wallN.z)-M.face;d=Math.atan2(Math.sin(d),Math.cos(d));M.face+=d*(1-Math.exp(-10*dt));} // face the wall
+    if(M.jumpQ>0){M.climb=false;M.jumpQ=0;vel.x=M.wallN.x*3;vel.z=M.wallN.z*3;vel.y=3.6;M.wallT=0;} // kick off
+  }else if(wet){
     const s=surfaceAbove(headWet?eye:bodyP),deep=Math.min(1,Math.max(0,(s-eye.y)/2));
     if(headWet)vel.y+=Math.max(0,(.5+2.9*deep-Math.max(0,vel.y))*(.7+2.3*deep))*dt;else vel.y+=((s+.12-eye.y)*14-vel.y*5)*dt; // same floating as VR
     if(M.jumpHeld)vel.y+=6*dt; // jump = swim up
@@ -3002,12 +3097,14 @@ function mobileUpdate(dt){
     if(M.crouch>0){M.crouch-=dt;if(M.crouch<=0){vel.y=4.7;M.ground=false;M.coyote=0;M.airT=0;}} // ...then up
     vel.y-=9.8*dt;if(!M.jumpHeld&&vel.y>0)vel.y-=9.8*dt*.6; // let go early for a smaller hop
   }
+  if(M.panel){vel.x*=Math.exp(-10*dt);vel.z*=Math.exp(-10*dt);} // standing still while the panel is open
   // move, then push out of anything solid (head, chest, and the bottom of the body)
   const vy0=vel.y;rig.position.addScaledVector(vel,dt);
   let ground=false,iceUnder=false;
   for(const[off,r]of[[V(0,0,0),.15],[V(0,-.3,0).addScaledVector(FF,-.18),.24],[V(0,-M.H+.2,0),.2]]){
     const p=rig.position.clone().add(V(0,M.H,0)).add(off),b4=p.clone(),n=collide(p,r); // measured from the feet, so the bob and dips don't jolt the body
-    if(n){const d=p.sub(b4);rig.position.add(d);if(n.y>.6){ground=true;}const into=vel.dot(n);if(into<0)vel.addScaledVector(n,-into);}}
+    if(n){const d=p.sub(b4);rig.position.add(d);if(n.y>.6){ground=true;}
+      const into=vel.dot(n);if(into<0)vel.addScaledVector(n,-into);}}
   if(ground){const under=boxes.find(b=>b.kind===ICY&&b.distanceToPoint(rig.position.clone().add(V(0,-.05,0)))<.08);iceUnder=!!under;}
   M.onIce=iceUnder;
   if(ground&&!M.ground&&!wet&&vy0<-2.5){M.dip=Math.min(.16,-vy0*.025);M.dipV=0;thud(-vy0*.6,head().add(V(0,-M.H,0)),1);} // landing: the body sinks into it, then springs back
@@ -3019,7 +3116,7 @@ function mobileUpdate(dt){
   M.dipV+=(-M.dip*90-M.dipV*13)*dt;M.dip+=M.dipV*dt;
   const bob=M.walk*(runG?.05:.03)*Math.sin(M.phase*Math.PI*2)**2;
   cam.position.set(0,M.H-bob-Math.max(0,M.dip)-(M.crouch>0?.09:0)+(wet?0:0),0);
-  const pitch=wet?-.05:-.32+M.walk*.12+(M.ground?0:Math.max(-.3,Math.min(.3,vel.y*.05)));
+  const pitch=M.climb?.25:wet?-.05:-.32+M.walk*.12+(M.ground?0:Math.max(-.3,Math.min(.3,vel.y*.05)));
   const roll=runG?0:M.walk*.05*Math.sin(M.phase*Math.PI*2);
   cam.rotation.set(pitch,M.face,roll);rig.updateMatrixWorld(true);
   // ---- the hands
@@ -3031,11 +3128,26 @@ function mobileUpdate(dt){
   const lead=V(vel.x,0,vel.z);
   hands.forEach((h,i)=>{
     const s=i?1:-1,H=M.hands[i],bt=h.src.gamepad.buttons;let T;
+    if(M.climb&&M.wallP){ // climbing: grab the wall above, pull, the other hand reaches past it
+      const n=M.wallN,onWall=X=>X.addScaledVector(n,-X.clone().sub(M.wallP).dot(n)).addScaledVector(n,.09),sh=shoulder(s),along=V(-n.z,0,n.x);
+      const reachTo=()=>onWall(sh.clone().add(V(0,.3,0)).addScaledVector(along,s*.17*(along.dot(RR)>0?1:-1)));
+      if(!H.plant){H.plant=reachTo();H.swing=null;}
+      const other=M.hands[1-i];
+      if(!H.swing&&(H.plant.y<sh.y-.12||H.plant.distanceTo(sh)>.7)&&!other.swing)H.swing={from:H.plant.clone(),t:0,dur:.22};
+      if(H.swing){const W=H.swing;W.t+=dt/W.dur;const to=reachTo(),k=sm(W.t);T=W.from.clone().lerp(to,k).addScaledVector(n,.1*Math.sin(Math.PI*Math.min(1,W.t)));
+        if(W.t>=1){H.plant=to;H.swing=null;T=to.clone();thud(.25,to,1.2);}}
+      else T=H.plant.clone();
+      bt[1].value=bt[0].value=.9;bt[4].value=.6;
+      H.T=H.T?H.T.lerp(T,1-Math.exp(-(H.swing?16:40)*dt)):T.clone();
+      const fDir=V(0,1,0).addScaledVector(n,-.4).normalize(),palm=n.clone().negate();
+      h.liveT=H.T.clone();h.liveQ=basis(fDir,palm.clone().cross(fDir).multiplyScalar(s)).multiply(basis(V(0,-1,0),V(0,0,-1)).invert());
+      h.g.position.copy(rig.worldToLocal(H.T.clone()));h.g.updateMatrix();h.g.updateMatrixWorld(true);return;
+    }
     if(wet){ // breaststroke: reach forward together, sweep out and back, tuck in
       M.swim+=dt*(.6+hs*.6)/2;const a=(M.swim%1)*Math.PI*2,sh=shoulder(s);
       T=sh.addScaledVector(FF,.42-.32*(1-Math.cos(a))/2).addScaledVector(RR,s*(.1+.32*Math.max(0,Math.sin(a)))).add(V(0,-.12-.08*Math.sin(a),0));
       H.plant=null;bt[1].value=bt[0].value=.15;bt[4].value=.1;
-    }else if(!M.ground&&M.airT>.06){ // in the air: arms out and up going up, reaching down coming down
+    }else if(!M.ground&&M.airT>.06&&!M.climb){ // in the air: arms out and up going up, reaching down coming down
       const sh=shoulder(s),up=vel.y>0;T=sh.addScaledVector(RR,s*(up?.42:.3)).addScaledVector(FF,up?.05:.3).add(V(0,up?.12:-.45,0));
       H.plant=null;bt[1].value=bt[0].value=up?.2:.6;bt[4].value=.3;
     }else{
@@ -3071,7 +3183,13 @@ function mobileCam(dt){
   const M=MOBILE,tgt=head().add(V(0,.12,0));M.target=M.target?M.target.lerp(tgt,1-Math.exp(-14*dt)):tgt.clone();
   const dir=V(Math.sin(M.cy)*Math.cos(M.cp),Math.sin(M.cp),Math.cos(M.cy)*Math.cos(M.cp));let d=M.dist;
   const hit=cast(M.target,.12,dir,d);if(hit)d=Math.max(.35,hit.distance-.05); // don't go through walls
-  MCAM.position.copy(M.target).addScaledVector(dir,d);MCAM.lookAt(M.target);MCAM.updateMatrixWorld(true);
+  const P=MCAM.userData.p||(MCAM.userData.p=MCAM.position.clone()),Q=MCAM.userData.q||(MCAM.userData.q=MCAM.quaternion.clone());
+  const camQ=(e,t)=>new T.Quaternion().setFromRotationMatrix(new T.Matrix4().lookAt(e,t,V(0,1,0))); // how a camera at e looks at t
+  const wantP=M.target.clone().addScaledVector(dir,d);let wantQ=camQ(wantP,M.target);
+  M.pk=(M.pk||0)+((M.panel?1:0)-(M.pk||0))*(1-Math.exp(-7*dt)); // 0: behind your ape, 1: right in front of the panel
+  if(M.pk>.002&&MENU.g.visible){const g=MENU.g,n=V(0,0,1).applyQuaternion(g.quaternion),pp=g.position.clone().addScaledVector(n,.31*SIZE);
+    wantP.lerp(pp,M.pk);wantQ=wantQ.clone().slerp(camQ(pp,g.position),M.pk);}
+  MCAM.position.copy(wantP);MCAM.quaternion.copy(wantQ);MCAM.updateMatrixWorld(true);
   if(AC){const L=AC.listener,f=X(V(0,0,-1),MCAM.quaternion),u=X(V(0,1,0),MCAM.quaternion),e=MCAM.position;
     if(L.positionX){L.positionX.value=e.x;L.positionY.value=e.y;L.positionZ.value=e.z;L.forwardX.value=f.x;L.forwardY.value=f.y;L.forwardZ.value=f.z;L.upX.value=u.x;L.upY.value=u.y;L.upZ.value=u.z;}}
   const n=document.getElementById('mnet');if(n){const t=NET&&NET.on?(NET.full?'LOBBY FULL':'ONLINE '+(NET.peers.size+1)+'/'+NET.MAX):NET&&NET.status?NET.status:'';if(n.textContent!==t)n.textContent=t;}
@@ -3091,7 +3209,7 @@ R.setAnimationLoop(t=>{
     else{flyToggle();turn(dt);move(dt);tether();pose(dt);mouthUpdate(dt);buildUpdate(dt);waterUpdate(dt);hlSync();TABLET.update(t,dt);windUpdate(dt);netUpdate(dt);if(deathFade>0)deathFade=Math.max(0,deathFade-dt/DEATH.in);}}
   else if(MOBILE.on){
     if(death.state==='dying'){deathUpdate(dt);pose(dt);mouthUpdate(dt);netUpdate(dt);}
-    else{mobileUpdate(dt);pose(dt);mouthUpdate(dt);hands.forEach(h=>h.g.visible=false);partsUpdate(dt);hands.forEach(h=>h.g.visible=true);waterUpdate(dt);windUpdate(dt);netUpdate(dt);if(deathFade>0)deathFade=Math.max(0,deathFade-dt/DEATH.in);}
+    else{mobileUpdate(dt);pose(dt);mouthUpdate(dt);hands.forEach(h=>h.g.visible=false);partsUpdate(dt);hands.forEach(h=>h.g.visible=true);pokeUpdate(dt);if(MOBILE.panel||MENU.open>0)menuUpdate(dt);mobSelDraw();hlSync();waterUpdate(dt);windUpdate(dt);netUpdate(dt);if(deathFade>0)deathFade=Math.max(0,deathFade-dt/DEATH.in);}
     mobileCam(dt);}
   sunFollow(R.xr.isPresenting||MOBILE.on?head():cam.getWorldPosition(V()));aoUpdate(performance.now());
   if(MOBILE.on){const fv=fadeMesh.visible;fadeMesh.visible=false;R.render(scene,MCAM);fadeMesh.visible=fv;}
