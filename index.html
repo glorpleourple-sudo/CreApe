@@ -1,7 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>CreApe</title>
 <meta name="claude:search" content="CreApe is a WebXR building game with Gorilla Tag-style arm movement. Build with blocks, paint them, and wire buttons to motors, pistons, number displays and start/stop timers. Number gates (exact, greater, less) have up and down arrows and switch doors and motors from a display's count, for clicker games. A draggable board holds save slots and a list of who is here.">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="CreApe">
 <style>
 body{margin:0;overflow:hidden;font:16px system-ui,sans-serif}
 #ui:empty{display:none}
@@ -874,7 +875,7 @@ const SURFACE={[0x9fd4ff]:{n:'stone',rate:1.5,vol:.5},[GLASSY]:{n:'glass',rate:1
   [0xc8463a]:{n:'wood',rate:.8,vol:.7},[0xe6dcc4]:{n:'wood',rate:.9,vol:.8}};
 // browsers only allow sound after a tap, so this runs from the Enter VR button
 function ensureAudio(){
-  if(AC){if(AC.state==='suspended')AC.resume();return;}
+  if(AC){if(AC.state!=='running')AC.resume().catch(()=>{});return;}
   try{AC=new(window.AudioContext||window.webkitAudioContext)();}catch(e){return;}
   MIX=AC.createGain();MUFFLE=AC.createBiquadFilter();MUFFLE.type='lowpass';MUFFLE.frequency.value=20000;MUFFLE.Q.value=.6;OUT=AC.createGain(); // every game sound goes through MIX; MUFFLE dulls it all under water
   MIX.connect(MUFFLE).connect(OUT);OUT.connect(AC.destination);try{RECAUDIO=AC.createMediaStreamDestination();OUT.connect(RECAUDIO);}catch(e){} // recordings hear it too
@@ -1067,7 +1068,9 @@ function aoUpdate(now){
   const g=AO.g,n=AO.cv.width,px=AO.PX,o=PLATE/BLOCK/2;g.filter='none';g.fillStyle='#fff';g.fillRect(0,0,n,n);
   const tmp=AO.tmp||(AO.tmp=document.createElement('canvas'));tmp.width=tmp.height=n;const t=tmp.getContext('2d');t.fillStyle='#fff';t.fillRect(0,0,n,n);t.fillStyle='#4a4a4a';
   for(const c of BUILD.cells.values())if(c.y===0&&!c.nc&&!BTYPES[c.t].mat.transparent)t.fillRect((c.x+o)*px-px*.3,(c.z+o)*px-px*.3,px*1.6,px*1.6); // a little wider than the block
-  g.filter='blur('+px*.55+'px)';g.drawImage(tmp,0,0);g.filter='none';AO.tex.needsUpdate=true;
+  g.filter='blur('+px*.55+'px)';if(g.filter.indexOf('blur')===0){g.drawImage(tmp,0,0);g.filter='none';}
+  else{const r=px*.55;g.globalAlpha=1/9;for(const dx of[-r,0,r])for(const dy of[-r,0,r])g.drawImage(tmp,dx,dy);g.globalAlpha=1;} // (Safari: blur by stacking nine soft copies)
+  AO.tex.needsUpdate=true;
 }
 const WATER={mesh:null,drops:[],rings:[],wet:new Map(),under:false};
 const isWaterAt=(x,y,z)=>{const c=BUILD.cells.get(cellKey(x,y,z));return!!c&&BTYPES[c.t].name==='WATER';};
@@ -2927,11 +2930,12 @@ var MOBILE={on:false,face:0,cy:0,cp:.38,dist:2.7,joy:{x:0,y:0},keys:{},jumpHeld:
   phase:0,walk:0,H:.72,hands:[{},{}],swim:0,target:null,airT:0};
 const MCAM=new T.PerspectiveCamera(68,innerWidth/innerHeight,.05,400);
 const mobUA=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)||matchMedia('(pointer: coarse)').matches;
-const isHeadset=/OculusBrowser|Quest|Pico|Wolvic/i.test(navigator.userAgent);
+const isHeadset=/OculusBrowser|Quest|Pico|Wolvic/i.test(navigator.userAgent),isIPhone=/iPhone|iPod/.test(navigator.userAgent);
 function groundAt(x,z,fromY){const h=cast(V(x,fromY,z),.02,V(0,-1,0),fromY+3);return h?h.point.y:null;}
 function startMobile(){
   if(MOBILE.on||R.xr.isPresenting)return;MOBILE.on=true;ensureAudio();
-  if(mobUA){try{document.documentElement.requestFullscreen?.().then(()=>screen.orientation?.lock?.('landscape').catch(()=>{})).catch(()=>{});}catch(e){}}
+  if(mobUA){try{const d=document.documentElement,fs=d.requestFullscreen||d.webkitRequestFullscreen;const r=fs&&fs.call(d);if(r&&r.then)r.then(()=>screen.orientation?.lock?.('landscape')?.catch?.(()=>{})).catch(()=>{});}catch(e){}}
+  document.documentElement.style.cursor='';document.body.style.overscrollBehavior='none';document.body.style.webkitUserSelect='none';document.body.style.webkitTouchCallout='none';
   rig.position.copy(SPAWN);rig.rotation.set(0,0,0);vel.set(0,0,0);cam.rotation.order='YXZ';cam.position.set(0,MOBILE.H,0);MOBILE.face=0;MOBILE.cy=0;
   hands.forEach((h,i)=>{h.side=i?'right':'left';h.src={handedness:h.side,gamepad:{buttons:[{value:0},{value:1},{},{},{value:1}],hapticActuators:[]},fake:true};h.last=null;h.g.visible=true;});
   if(avatar&&avatar.mesh){avatar.mesh.ghost.material=avatar.mesh.material;avatar.mesh.visible=false;} // you see your whole ape
@@ -2944,12 +2948,12 @@ function mobUI(){
   #mknob{position:absolute;left:50%;top:50%;width:66px;height:66px;margin:-33px 0 0 -33px;border-radius:50%;background:rgba(255,200,61,.85);box-shadow:0 3px 10px rgba(0,0,0,.35)}
   #mjump{position:absolute;right:max(26px,env(safe-area-inset-right));bottom:34px;width:96px;height:96px;border-radius:50%;background:rgba(255,200,61,.88);color:#173b2c;border:0;font:inherit;font-size:22px;pointer-events:auto;touch-action:none;box-shadow:0 4px 14px rgba(0,0,0,.35)}
   #mjump.down{transform:scale(.92);background:#ffe08a}
-  #mnet{position:absolute;left:14px;top:12px;color:#eef6ee;font-size:16px;text-shadow:0 2px 4px rgba(0,0,0,.6)}
+  #mnet{position:absolute;left:max(14px,env(safe-area-inset-left));top:max(12px,env(safe-area-inset-top));color:#eef6ee;font-size:16px;text-shadow:0 2px 4px rgba(0,0,0,.6)}
   #mfade{position:absolute;inset:0;background:#000;opacity:0}
-  #mhint{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);color:rgba(238,246,238,.8);font-size:14px;text-shadow:0 2px 4px rgba(0,0,0,.6);transition:opacity 1s}`;
+  #mhint{position:absolute;left:50%;bottom:max(22px,env(safe-area-inset-bottom));transform:translateX(-50%);text-align:center;line-height:1.6;color:rgba(238,246,238,.8);font-size:14px;text-shadow:0 2px 4px rgba(0,0,0,.6);transition:opacity 1s}`;
   document.head.appendChild(css);
-  const ui=document.createElement('div');ui.id='mui';ui.innerHTML='<div id="mfade"></div><div id="mjoy"><div id="mknob"></div></div><button id="mjump" aria-label="Jump">JUMP</button><div id="mnet"></div><div id="mhint">'+(mobUA?'LEFT THUMB: MOVE · DRAG: LOOK':'WASD: MOVE · SPACE: JUMP · DRAG: LOOK')+'</div>';document.body.appendChild(ui);
-  setTimeout(()=>{const h=document.getElementById('mhint');if(h)h.style.opacity=0;},6000);
+  const ui=document.createElement('div');ui.id='mui';ui.innerHTML='<div id="mfade"></div><div id="mjoy"><div id="mknob"></div></div><button id="mjump" aria-label="Jump">JUMP</button><div id="mnet"></div><div id="mhint">'+(mobUA?'LEFT THUMB: MOVE · DRAG: LOOK':'WASD: MOVE · SPACE: JUMP · DRAG: LOOK')+(isIPhone&&!navigator.standalone?'<br>FOR FULL SCREEN: SHARE → ADD TO HOME SCREEN':'')+'</div>';document.body.appendChild(ui);
+  setTimeout(()=>{const h=document.getElementById('mhint');if(h)h.style.opacity=0;},isIPhone?9000:6000);
   const cv=R.domElement;cv.style.touchAction='none';
   const joy=document.getElementById('mjoy'),knob=document.getElementById('mknob'),jump=document.getElementById('mjump');
   if(!mobUA)jump.style.display='none';
@@ -3112,7 +3116,9 @@ if(navigator.xr){
   navigator.xr.isSessionSupported('immersive-vr').then(ok=>{vrOK=ok;}).catch(()=>{});
   navigator.xr.addEventListener?.('sessiongranted',()=>{vrOK=true;enterVR();}); // arriving from another VR page: carry on in VR with no tap at all
 }
-addEventListener('click',e=>{if(e.target.closest&&e.target.closest('#ui,#mui'))return;if(MOBILE.on)return;if(vrOK&&(isHeadset||!mobUA))enterVR();else startMobile();}); // headsets: VR. Phones and computers without one: play on the screen (not when tapping a recording download)
+const tapStart=e=>{if(e.target&&e.target.closest&&e.target.closest('#ui,#mui,a,button'))return;if(MOBILE.on)return;if(vrOK&&(isHeadset||!mobUA))enterVR();else startMobile();}; // headsets: VR. Phones and computers without one: play on the screen (not when tapping a recording download)
+addEventListener('click',tapStart);addEventListener('touchend',tapStart,{passive:true}); // iPhones send touchend for a tap on the game, not a click
+document.documentElement.style.cursor='pointer';
 addEventListener('resize',()=>{if(!R.xr.isPresenting){cam.aspect=MCAM.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();MCAM.updateProjectionMatrix();R.setSize(innerWidth,innerHeight);}});
 SOUNDS.died=[A[13]];
 SOUNDS.wind=[A[14]];
