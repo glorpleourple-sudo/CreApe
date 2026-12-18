@@ -370,6 +370,7 @@ function land(k,touched){ // touched: the hands that hit something this frame (n
   for(const h of touched){h.landT=.2;if(h.offV)h.offV.y-=1.5+3*k;const motor=h.src?.gamepad?.hapticActuators?.[0];motor?.pulse(Math.min(1,(.3+.5*k)*HAPTIC[CFG.haptic]),60);}
 }
 function move(dt){
+  {let belt=null;for(const h of hands)if(h.hit&&h.last){belt=conveyorAt(h.last);if(belt)break;}if(belt&&!FLY.on)rig.position.addScaledVector(belt,dt);} // a hand on a running belt: it carries you
   const vy0=vel.y;let ground=false,iceBody=false;
   if(!lastHead){lastHead=head();lastPos.copy(rig.position);}
   // stands in for Unity's rigidbody and body collider
@@ -1006,7 +1007,7 @@ const BTYPES=[ // name, look, what it sounds like when you tap it
   ['IRON',{map:TEX.iron},ROCK],['GOLD',{map:TEX.gold,emissive:0x2a1c00},ROCK],['COPPER',{map:TEX.copper},ROCK],['CRATE',{map:TEX.crate},PLANK],
   ['HAY',{map:TEX.hay},GRASS],['OBSIDIAN',{map:TEX.obsidian},ROCK]
 ,
-  ['CYLINDER',{map:skins[PLANK]},PLANK],['PIPE',{color:0x3fae4a},ROCK],['BUTTON',{color:0x6b6f76,map:TEX.panel},ROCK],['MOTOR',{color:0x3b4250,map:TEX.panel},ROCK],['DISPLAY',{color:0x22272d,map:TEX.panel},ROCK],['PISTON',{color:0x8a6a3a,map:TEX.panel},ROCK],['TIMER',{color:0x2e3f5c,map:TEX.panel},ROCK],['DOOR',{map:skins[PLANK],color:0xc07a48},PLANK],['TRAPDOOR',{map:skins[PLANK],color:0x8f6a46},PLANK]
+  ['CYLINDER',{map:skins[PLANK]},PLANK],['PIPE',{color:0x3fae4a},ROCK],['BUTTON',{color:0x6b6f76,map:TEX.panel},ROCK],['MOTOR',{color:0x3b4250,map:TEX.panel},ROCK],['CONVEYOR',{color:0x2c2f35,map:TEX.panel},ROCK],['DISPLAY',{color:0x22272d,map:TEX.panel},ROCK],['PISTON',{color:0x8a6a3a,map:TEX.panel},ROCK],['TIMER',{color:0x2e3f5c,map:TEX.panel},ROCK],['DOOR',{map:skins[PLANK],color:0xc07a48},PLANK],['TRAPDOOR',{map:skins[PLANK],color:0x8f6a46},PLANK]
 ,['WATER',{map:WATERTEX,transparent:true,opacity:.68,depthWrite:false,side:T.DoubleSide},PLANK],['LEVER',{color:0x555a62,map:TEX.panel},ROCK],['EXACT GATE',{color:0x4b3a7a,map:TEX.panel},ROCK],['GREATER GATE',{color:0x7a4a2a,map:TEX.panel},ROCK],['LESS GATE',{color:0x2a5f6a,map:TEX.panel},ROCK],['LIGHT',{color:0x5a5e66,map:TEX.panel},ROCK],['SIGN',{map:skins[PLANK],color:0xffe6c4,emissive:0x2a2014},PLANK],['SPEAKER',{color:0x2c2f35,map:TEX.panel},ROCK],['NOTE',{map:skins[PLANK],color:0xc08a5a},PLANK],['DELAY',{map:skins[ROCK],color:0x9aa0a6},ROCK]
 ].map(([name,look,kind])=>({name,kind,mat:new T.MeshLambertMaterial(look)}));
 const cubeGeo=new T.BoxGeometry(1,1,1);
@@ -1034,6 +1035,7 @@ const SHAPES={
   SIGN:(()=>{const list=[new T.BoxGeometry(.96,.56,.08).translate(0,.2,0),new T.BoxGeometry(.1,.6,.07).translate(0,-.2,0)].map(flat),g=new T.BufferGeometry();
     for(const[n,size]of[['position',3],['normal',3],['uv',2]])g.setAttribute(n,new T.Float32BufferAttribute(list.flatMap(f=>Array.from(f.attributes[n].array)),size));return g;})(),
   LEVER:flat(new T.BoxGeometry(1,.5,1).translate(0,-.25,0)), // a slab: half a block high
+  CONVEYOR:flat(new T.BoxGeometry(1,.3,1).translate(0,-.35,0)), // a low belt, easy to step on
   DELAY:flat(new T.BoxGeometry(1,.5,1).translate(0,-.25,0)),
   LIGHT:(()=>{const list=[new T.BoxGeometry(.62,.26,.62).translate(0,-.37,0),new T.CylinderGeometry(.17,.2,.14,12).translate(0,-.19,0),new T.SphereGeometry(.34,16,12).translate(0,.1,0)].map(flat),g=new T.BufferGeometry();
     for(const[n,size]of[['position',3],['normal',3],['uv',2]])g.setAttribute(n,new T.Float32BufferAttribute(list.flatMap(f=>Array.from(f.attributes[n].array)),size));return g;})()
@@ -1041,7 +1043,7 @@ const SHAPES={
 // placed blocks: one instanced mesh per type (fast), plus a solid box each to stand on, climb and push off
 const BUILD={stairs:[],cells:new Map(),meshes:BTYPES.map(t=>{const m=new T.InstancedMesh(SHAPES[t.name]||cubeGeo,t.mat,4096);m.count=0;m.castShadow=!t.mat.transparent;m.receiveShadow=true;m.frustumCulled=false;scene.add(m);return m;}),lists:BTYPES.map(()=>[])};
 const cellKey=(x,y,z)=>x+','+y+','+z;
-const canStair=name=>!SHAPES[name]&&!/ GATE$/.test(name)&&!['WATER','PIPE','NOTE','DELAY','SPEAKER','SIGN','LIGHT','LEVER','BUTTON','MOTOR','DISPLAY','PISTON','TIMER','DOOR','TRAPDOOR'].includes(name); // plain blocks only
+const canStair=name=>name!=='CONVEYOR'&&!SHAPES[name]&&!/ GATE$/.test(name)&&!['WATER','PIPE','NOTE','DELAY','SPEAKER','SIGN','LIGHT','LEVER','BUTTON','MOTOR','DISPLAY','PISTON','TIMER','DOOR','TRAPDOOR'].includes(name); // plain blocks only
 const shapeGeo=(t,shape,wall)=>wall?SHAPES.SIGNWALL:shape==='stairs'?SHAPES.STAIRS:SHAPES[BTYPES[t].name]||cubeGeo;
 const TINTS=new Map();
 function tinted(t,col){
@@ -1215,7 +1217,7 @@ function placeBlock(x,y,z,t,save=true,defer=false){
   const at=V((x+.5)*BLOCK,(y+.5)*BLOCK,(z+.5)*BLOCK),geo=SHAPES[BTYPES[t].name],kind=BTYPES[t].kind;
   const box=cellBox(x,y,z,t,0);if(BTYPES[t].name!=='WATER')boxes.push(box);
   const c={x,y,z,t,box,o:{t,x0:x,y0:y,z0:z,x1:x,y1:y,z1:z}};BUILD.lists[t].push(c);if(!defer)drawType(t); // o: the object this block belongs to (a box of blocks you can resize)
-  if(BTYPES[t].name==='NOTE'||BTYPES[t].name==='DELAY'||BTYPES[t].name==='SPEAKER'||BTYPES[t].name==='SIGN'||BTYPES[t].name==='TIMER'||BTYPES[t].name==='DISPLAY'||BTYPES[t].name==='LEVER'||/ GATE$/.test(BTYPES[t].name)){if(/ GATE$/.test(BTYPES[t].name))c.val=10;if(BTYPES[t].name==='NOTE')c.val=12;if(BTYPES[t].name==='DELAY')c.val=11;const p=cam.getWorldPosition(V());c.face=Math.round(Math.atan2(p.x-at.x,p.z-at.z)/(Math.PI/2))&3;} // the screen faces whoever placed it
+  if(BTYPES[t].name==='CONVEYOR'||BTYPES[t].name==='NOTE'||BTYPES[t].name==='DELAY'||BTYPES[t].name==='SPEAKER'||BTYPES[t].name==='SIGN'||BTYPES[t].name==='TIMER'||BTYPES[t].name==='DISPLAY'||BTYPES[t].name==='LEVER'||/ GATE$/.test(BTYPES[t].name)){if(/ GATE$/.test(BTYPES[t].name))c.val=10;if(BTYPES[t].name==='NOTE')c.val=12;if(BTYPES[t].name==='DELAY')c.val=11;const p=cam.getWorldPosition(V());c.face=Math.round(Math.atan2(p.x-at.x,p.z-at.z)/(Math.PI/2))&3;} // the screen faces whoever placed it
   if(BTYPES[t].name==='SIGN'){ // up against a block beside it (the side away from you)? then it hangs on that block's face
     const at=V((x+.5)*BLOCK,(y+.5)*BLOCK,(z+.5)*BLOCK),away=at.clone().sub(cam.getWorldPosition(V())).setY(0).normalize();let best=null,bs=.2;
     for(const[k,dx,dz]of[[0,0,-1],[1,-1,0],[2,0,1],[3,1,0]]){if(!BUILD.cells.has(cellKey(x+dx,y,z+dz)))continue;const sc=dx*away.x+dz*away.z;if(sc>bs){bs=sc;best=k;}}
@@ -1555,6 +1557,17 @@ const disc=(r,h,color)=>new T.Mesh(new T.CylinderGeometry(r,r,h,20),flatMat(colo
 function decorate(name){ // drawn on a block one unit wide
   const g=new T.Group();g.ports=[];
   const port=(x,y,z,color)=>{const m=new T.Mesh(new T.SphereGeometry(.11,16,12),new T.MeshBasicMaterial({color}));m.position.set(x,y,z);m.renderOrder=901;g.add(m);g.ports.push(m);};
+  if(name==='CONVEYOR'){ // a rubber belt with arrows that rolls toward -z (away from whoever placed it), between two rails
+    port(.55,-.35,0,0x2f8bff); // one circle: it switches the whole line of belts
+    const cv=document.createElement('canvas');cv.width=64;cv.height=128;const x=cv.getContext('2d');
+    x.fillStyle='#1d1f23';x.fillRect(0,0,64,128);x.fillStyle='#26292e';for(let y=0;y<128;y+=8)x.fillRect(0,y,64,3); // ribs
+    x.fillStyle='#f5c542';for(const y0 of[10,74]){x.beginPath();x.moveTo(32,y0);x.lineTo(54,y0+22);x.lineTo(44,y0+22);x.lineTo(32,y0+10);x.lineTo(20,y0+22);x.lineTo(10,y0+22);x.closePath();x.fill();} // arrows pointing the way it goes
+    const tex=new T.CanvasTexture(cv);tex.wrapS=tex.wrapT=T.RepeatWrapping;tex.magFilter=T.NearestFilter;g.belt=tex;
+    const belt=new T.Mesh(new T.PlaneGeometry(.82,1),new T.MeshLambertMaterial({map:tex}));belt.rotation.x=-Math.PI/2;belt.position.y=-.195;g.add(belt);
+    for(const sx of[-1,1]){const rail=new T.Mesh(cubeGeo,flatMat(0x3a3f47,40,0x444444));rail.scale.set(.08,.1,1);rail.position.set(sx*.46,-.17,0);g.add(rail);
+      for(let k=0;k<5;k++){const st=new T.Mesh(cubeGeo,flatMat(k%2?0x15181d:0xf5c542));st.scale.set(.085,.04,.2);st.position.set(sx*.46,-.115,-.4+k*.2);g.add(st);}}
+    for(const sz of[-1,1]){const roll=new T.Mesh(new T.CylinderGeometry(.09,.09,.84,16).rotateZ(Math.PI/2),chrome(0x9aa1aa));roll.position.set(0,-.29,sz*.45);g.add(roll);}
+    g.traverse(o=>{if(o.isMesh&&!o.material.transparent){o.castShadow=true;o.receiveShadow=true;}});return g;}
   if(name==='DISPLAY'){
     port(0,.52,0,0x2f8bff);port(0,0,-.52,0xffd23f); // top circle counts up, yellow circle on the back resets it to 0
     const cv=document.createElement('canvas');cv.width=cv.height=128;g.cx=cv.getContext('2d');g.tex=new T.CanvasTexture(cv);
@@ -1689,10 +1702,15 @@ function sends(s,sm,d,dm){ // may a wire run from circle sm on part s to circle 
   if(sn==='DELAY')return si===1&&!isSwitch(dn)&&!isGate(dn); // and sends them on from its orange one
   if(isSwitch(sn))return!isSwitch(dn)&&!isGate(dn);
   if(sn==='DISPLAY')return si===0&&isGate(dn)&&di===0; // only the top circle sends its number; the back one is only for resetting // a display's count goes into a gate's blue circle
-  if(isGate(sn))return si===1&&['MOTOR','PISTON','TIMER','DOOR','TRAPDOOR','LIGHT','SPEAKER','NOTE','DELAY'].includes(dn)&&(dn!=='DELAY'||di===0); // a gate's orange circle switches these
+  if(isGate(sn))return si===1&&['CONVEYOR','MOTOR','PISTON','TIMER','DOOR','TRAPDOOR','LIGHT','SPEAKER','NOTE','DELAY'].includes(dn)&&(dn!=='DELAY'||di===0); // a gate's orange circle switches these
   return false;}
-const isPart=n=>n==='NOTE'||n==='DELAY'||n==='SPEAKER'||n==='SIGN'||n==='LIGHT'||n==='LEVER'||n==='BUTTON'||n==='MOTOR'||n==='DISPLAY'||n==='PISTON'||n==='TIMER'||n==='DOOR'||n==='TRAPDOOR'||isGate(n);
+const isPart=n=>n==='CONVEYOR'||n==='NOTE'||n==='DELAY'||n==='SPEAKER'||n==='SIGN'||n==='LIGHT'||n==='LEVER'||n==='BUTTON'||n==='MOTOR'||n==='DISPLAY'||n==='PISTON'||n==='TIMER'||n==='DOOR'||n==='TRAPDOOR'||isGate(n);
 const isDoor=c=>nameOf(c)==='DOOR'||nameOf(c)==='TRAPDOOR';
+const CONV={speed:1.6};
+function conveyorAt(p){ // a running belt right under this point? then which way it carries you
+  const c=BUILD.cells.get(cellKey(Math.floor(p.x/BLOCK),Math.floor((p.y-.03)/BLOCK),Math.floor(p.z/BLOCK)));
+  if(!c||nameOf(c)!=='CONVEYOR'||c.stop)return null;const top=(c.y+.3)*BLOCK;if(p.y-top>.12||p.y<top-.08)return null;
+  return V(0,0,-1).applyQuaternion(cellQuat(c)).setY(0).normalize().multiplyScalar(CONV.speed);}
 function anchors(){ // a sized-up door is one thing: a block in its top layer carries the circle
   const m=new Map();for(const c of BUILD.cells.values())if(isDoor(c)){const a=m.get(c.o);if(!a||(a.y-c.y||c.x-a.x||c.z-a.z)<0)m.set(c.o,c);}return m;}
 MENU.items.forEach(m=>{const i=m.userData.i;if(!m.userData.stairs&&isPart(BTYPES[i].name)){const g=decorate(BTYPES[i].name);g.ports.forEach(q=>q.visible=false);m.add(g);}});
@@ -1712,6 +1730,7 @@ function pulse(b,state){
     else if(nameOf(c)==='NOTE'){if(state!==false)playNote(c);}
     else if(nameOf(c)==='DELAY'){(c.queue||(c.queue=[])).length<24&&c.queue.push({due:performance.now()+Math.max(1,c.val??10)*100,state});}
     else if(nameOf(c)==='SPEAKER'){if(state===false)spkStop(c);else spkPlay(c);}
+    else if(nameOf(c)==='CONVEYOR'){const st=state===undefined?!c.stop:!state;for(const cb of convLine(c))cb.stop=st;} // runs by itself; a wire switches the whole line off and on
     else     if(nameOf(c)==='MOTOR'||nameOf(c)==='PISTON'||nameOf(c)==='LIGHT')c.on=state===undefined?!c.on:state;else if(nameOf(c)==='DISPLAY'&&state!==false)g.show(end==='1'?0:g.n+1);}
 }
 const rod=new T.CylinderGeometry(.006,.006,1,6),wireMat=new T.MeshBasicMaterial({color:0x2f8bff,depthTest:false});
@@ -1745,6 +1764,12 @@ function stackOn(base,groups){ // everything riding on a motor or piston: what's
   }
   return out;
 }
+function convLine(c){ // every belt touching this one (side by side or end to end), as one line
+  const seen=new Set([c]),todo=[c];while(todo.length){const a=todo.pop();for(const[dx,dz]of[[1,0],[-1,0],[0,1],[0,-1]]){const n=BUILD.cells.get(cellKey(a.x+dx,a.y,a.z+dz));if(n&&nameOf(n)==='CONVEYOR'&&!seen.has(n)){seen.add(n);todo.push(n);}}}return[...seen];}
+function convLeaders(){ // only the first belt of each line shows its circle
+  const done=new Set();for(const[c,g]of PARTS){if(nameOf(c)!=='CONVEYOR'||done.has(c))continue;const line=convLine(c);line.forEach(b=>done.add(b));
+    const back=b=>{const d=V(0,0,1).applyQuaternion(cellQuat(b));const n=BUILD.cells.get(cellKey(b.x+Math.round(d.x),b.y,b.z+Math.round(d.z)));return n&&nameOf(n)==='CONVEYOR';};
+    const lead=line.find(b=>!back(b))||line[0];for(const b of line){const e=PARTS.get(b);if(e&&b!==lead)e.ports.forEach(m=>m.userData.joined=true);}}}
 function autoLink(){ // a button touching a part is connected to it, and the two circles that meet are hidden
   for(const[c,g]of PARTS){c.auto=[];for(const m of g.ports)m.userData.joined=false;}
   for(const[b,g]of PARTS){
@@ -1763,6 +1788,7 @@ function autoLink(){ // a button touching a part is connected to it, and the two
       const own=g.ports.find(m=>m.position.x*dx+m.position.z*dz>.4);if(own)own.userData.joined=true;
     }
   }
+  convLeaders();
 }
 const HOLES=new Map(),holeMat=new T.MeshBasicMaterial({color:0x07090a});
 function drawHole(o){ // a dark opening the size of the door
@@ -1944,7 +1970,7 @@ function partsUpdate(dt){
   for(const c of BUILD.cells.values()){
     if(!isPart(nameOf(c))||(isDoor(c)&&doors.get(c.o)!==c))continue;
     let g=PARTS.get(c);if(!g){g=decorate(nameOf(c));scene.add(g);PARTS.set(c,g);}
-    g.position.set((c.x+.5)*BLOCK,(c.y+.5)*BLOCK,(c.z+.5)*BLOCK);g.scale.setScalar(BLOCK);if(nameOf(c)==='NOTE'||nameOf(c)==='DELAY'||nameOf(c)==='SPEAKER'||nameOf(c)==='SIGN'||nameOf(c)==='TIMER'||nameOf(c)==='DISPLAY'||nameOf(c)==='LEVER'||isGate(nameOf(c)))cellQuat(c,g.quaternion);else if(c.q)g.quaternion.set(...c.q);else g.quaternion.identity(); // tipped code blocks carry their parts with themif(isDoor(c))g.ports.forEach((m,i)=>m.position.set((c.o.x0+c.o.x1+1)/2-c.x-.5+(g.ports.length>1?(i?.2:-.2):0),.52,(c.o.z0+c.o.z1+1)/2-c.z-.5));g.updateMatrixWorld(true); // circle in the middle of the top
+    g.position.set((c.x+.5)*BLOCK,(c.y+.5)*BLOCK,(c.z+.5)*BLOCK);g.scale.setScalar(BLOCK);if(nameOf(c)==='CONVEYOR'||nameOf(c)==='NOTE'||nameOf(c)==='DELAY'||nameOf(c)==='SPEAKER'||nameOf(c)==='SIGN'||nameOf(c)==='TIMER'||nameOf(c)==='DISPLAY'||nameOf(c)==='LEVER'||isGate(nameOf(c)))cellQuat(c,g.quaternion);else if(c.q)g.quaternion.set(...c.q);else g.quaternion.identity(); // tipped code blocks carry their parts with themif(isDoor(c))g.ports.forEach((m,i)=>m.position.set((c.o.x0+c.o.x1+1)/2-c.x-.5+(g.ports.length>1?(i?.2:-.2):0),.52,(c.o.z0+c.o.z1+1)/2-c.z-.5));g.updateMatrixWorld(true); // circle in the middle of the top
   }
   autoLink();
   for(const g of PARTS.values())for(const m of g.ports){m.visible=wiring()&&!m.userData.joined;m.material.depthTest=false;}
@@ -1961,6 +1987,8 @@ function partsUpdate(dt){
       const load=BUILD.cells.has(cellKey(c.x,c.y+1,c.z)); // with a block on it, the cap sits just under that block instead of inside it (two faces in the same place flicker)
       g.rod.visible=c.lift>(load?.14:0);g.rod.scale.set(.25,Math.max(.001,load?c.lift-.14:c.lift),.25);g.rod.position.y=.5+(load?c.lift-.14:c.lift)/2;g.cap.position.y=(load?.424:.57)+c.lift;
       if(c.lift)for(const q of stackOn(c,groups))if(!turning.has(q)){turning.add(q);spinCell(q,c,0,c.lift);}
+    }else if(nameOf(c)==='CONVEYOR'){
+      if(!c.stop)g.belt.offset.y=(g.belt.offset.y-CONV.speed/BLOCK*.5*dt)%1; // the belt rolls (slowly enough to read the arrows)
     }else if(nameOf(c)==='TIMER'){
       g.show(c.began===undefined?c.time||0:performance.now()-c.began);
     }else if(nameOf(c)==='LIGHT'){
@@ -2340,7 +2368,7 @@ function pipeDrag(h,D,dir,want){ // add pieces on the end, or push the end back 
   if(changed)drawType(o.t);
 }
 const AXES={y:V(0,1,0),'+x':V(1,0,0),'-x':V(-1,0,0),'+z':V(0,0,1),'-z':V(0,0,-1)};
-const canTip=o=>!cellsOf(o).some(c=>['PIPE','TRAPDOOR','DOOR','MOTOR','PISTON'].includes(nameOf(c))||c.wall); // code blocks tip too; things that push or spin along the grid (and wall signs) only turn round the up axis
+const canTip=o=>!cellsOf(o).some(c=>['PIPE','TRAPDOOR','DOOR','MOTOR','PISTON','CONVEYOR'].includes(nameOf(c))||c.wall); // code blocks tip too; things that push or spin along the grid (and wall signs) only turn round the up axis
 function turnObject(o,dir,axis='y'){ // a quarter turn about the object's middle, round the axis the ring is on; false if something is in the way
   if(o.path||o.dead||o.amt)return false;
   const cells=cellsOf(o);if(!cells.length||cells.some(c=>c.spin))return false;
@@ -3007,6 +3035,17 @@ function mobLeverEnd(){if(TOUCHL.lever){leverUpdate(TOUCHL,V(),false);TOUCHL.lev
 function mobLeverFlip(hit){ // a quick tap on a lever: throw it the other way
   const c=hit.c,g=PARTS.get(c);if(!g)return;mobLeverStart(hit);const piv=g.arm.getWorldPosition(V()),q=wq(g),side=c.on?-1:1;
   const hp=piv.clone().add(V(0,.3,.35*side).applyQuaternion(q));leverUpdate(TOUCHL,hp,true);setTimeout(()=>mobLeverEnd(),250);}
+// wiring on a phone: with WIRE on (panel > wiring page), drag from one circle to another (or tap one, then the other)
+const MWIRE=new T.Mesh(new T.CylinderGeometry(.012,.012,1,6),new T.MeshBasicMaterial({color:0xffd23f,depthTest:false}));MWIRE.renderOrder=905;MWIRE.visible=false;scene.add(MWIRE);
+function mobPortAt(x,y){let best=null,bd=44;for(const[c,g]of PARTS)for(const m of g.ports){if(!m.visible)continue;const w=m.getWorldPosition(V()),q=w.clone().project(MCAM);if(q.z>1)continue;
+  const d=Math.hypot((q.x+1)/2*innerWidth-x,(1-q.y)/2*innerHeight-y);if(d<bd){bd=d;best={c,m};}}return best;}
+function mobWireLine(a,b){const d=b.clone().sub(a),l=d.length();MWIRE.visible=l>.001;MWIRE.position.copy(a).addScaledVector(d,.5);MWIRE.scale.set(1,l,1);MWIRE.quaternion.setFromUnitVectors(V(0,1,0),d.normalize());}
+function mobWireLink(A,E){ // the same rules as VR: hook up (or unhook) the two circles
+  if(!A||!E||A.c===E.c)return false;const fwd=sends(A.c,A.m,E.c,E.m);if(!fwd&&!sends(E.c,E.m,A.c,A.m))return false;
+  const src=fwd?A.c:E.c,dst=fwd?E.c:A.c,dm=fwd?E.m:A.m,port=PARTS.get(dst).ports.indexOf(dm);
+  const k=nameOf(dst)==='TIMER'||nameOf(dst)==='DELAY'||nameOf(dst)==='DOOR'||isGate(nameOf(dst))||(nameOf(dst)==='DISPLAY'&&port===1)?keyOf(dst)+'|'+port:keyOf(dst),out=src.out||[];
+  src.out=out.includes(k)?out.filter(x=>x!==k):[...out,k];saveBuild();playClip('release');navigator.vibrate?.(25);return true;}
+function mobWireChip(){const hn=document.getElementById('mhint');if(hn)hn.style.visibility=wiring()&&MOBILE.on?'hidden':'';const wm=MOBILE.wireFrom&&MOBILE.wireFrom.m;if(MOBILE._wf&&MOBILE._wf!==wm)MOBILE._wf.scale.setScalar(1);MOBILE._wf=wm;const c=document.getElementById('mwire');if(c)c.style.display=wiring()&&MOBILE.on&&!MOBILE.panel?'flex':'none';const t=c&&c.querySelector('span');if(t)t.textContent=MOBILE.wireFrom?'NOW TAP OR DRAG TO ANOTHER CIRCLE':'WIRING: DRAG FROM A CIRCLE TO ANOTHER CIRCLE';}
 // poking the panel with a pretend fingertip (for the colour and settings pages)
 let POKE=null;
 function mobPanelTap(x,y){
@@ -3037,25 +3076,23 @@ function mobUI(){
   #mjump.down{transform:scale(.92);background:#ffe08a}
   #mnet{position:absolute;left:max(14px,env(safe-area-inset-left));top:max(12px,env(safe-area-inset-top));color:#eef6ee;font-size:16px;text-shadow:0 2px 4px rgba(0,0,0,.6)}
   #mfade{position:absolute;inset:0;background:#000;opacity:0}
-  #mmic{position:absolute;right:max(30px,env(safe-area-inset-right));bottom:204px;min-width:88px;height:40px;border-radius:20px;background:rgba(16,38,28,.78);color:#bfe8c8;border:2px solid #bfe8c8;font:inherit;font-size:14px;pointer-events:auto;touch-action:none;padding:0 12px}
-  #mmic.off{color:#ff8a80;border-color:#ff8a80}
   #mpanel{position:absolute;right:max(30px,env(safe-area-inset-right));bottom:146px;min-width:88px;height:46px;border-radius:23px;background:rgba(16,38,28,.78);color:#ffc83d;border:3px solid #ffc83d;font:inherit;font-size:17px;pointer-events:auto;touch-action:none;padding:0 14px}
+  #mwire{position:absolute;left:50%;bottom:max(26px,env(safe-area-inset-bottom));transform:translateX(-50%);display:none;align-items:baseline;gap:14px;color:#fff;font-size:16px;letter-spacing:.5px;text-shadow:0 2px 4px rgba(0,0,0,.75);white-space:nowrap;pointer-events:auto}
+  #mwire button{font:inherit;font-size:16px;background:none;border:0;padding:6px 4px;color:#ffc83d;text-decoration:underline;text-shadow:inherit}
   #mhold,#msel{position:absolute;left:50%;top:max(12px,env(safe-area-inset-top));transform:translateX(-50%);display:none;align-items:center;gap:10px;background:rgba(16,38,28,.82);border:2px solid #ffc83d;border-radius:20px;padding:6px 8px 6px 16px;color:#fff;font-size:15px;pointer-events:auto}
   #mhold button,#msel button{font:inherit;font-size:14px;border:0;border-radius:14px;padding:7px 12px 5px;background:#ffc83d;color:#173b2c}
   #msel .del{background:#e0483d;color:#fff}
   #mhint{position:absolute;left:50%;bottom:max(22px,env(safe-area-inset-bottom));transform:translateX(-50%);text-align:center;line-height:1.6;color:rgba(238,246,238,.8);font-size:14px;text-shadow:0 2px 4px rgba(0,0,0,.6);transition:opacity 1s}`;
   document.head.appendChild(css);
-  const ui=document.createElement('div');ui.id='mui';ui.innerHTML='<div id="mfade"></div><div id="mjoy"><div id="mknob"></div></div><button id="mjump" aria-label="Jump">JUMP</button><button id="mpanel">BLOCKS</button><button id="mmic">MIC ON</button><div id="mhold"><span></span><button>STOP</button></div><div id="msel"><span>SELECTED</span><button class="del">DELETE</button><button class="ok">DONE</button></div><div id="mnet"></div><div id="mhint">'+(mobUA?'LEFT THUMB: MOVE · DRAG: LOOK · PINCH: ZOOM':'WASD: MOVE · SPACE: JUMP · DRAG: LOOK · WHEEL: ZOOM')+(isIPhone&&!navigator.standalone?'<br>FOR FULL SCREEN: SHARE → ADD TO HOME SCREEN':'')+'</div>';document.body.appendChild(ui);
+  const ui=document.createElement('div');ui.id='mui';ui.innerHTML='<div id="mfade"></div><div id="mjoy"><div id="mknob"></div></div><button id="mjump" aria-label="Jump">JUMP</button><button id="mpanel">BLOCKS</button><div id="mhold"><span></span><button>STOP</button></div><div id="mwire"><span>WIRING</span><button>DONE</button></div><div id="msel"><span>SELECTED</span><button class="del">DELETE</button><button class="ok">DONE</button></div><div id="mnet"></div><div id="mhint">'+(mobUA?'LEFT THUMB: MOVE · DRAG: LOOK · PINCH: ZOOM':'WASD: MOVE · SPACE: JUMP · DRAG: LOOK · WHEEL: ZOOM')+(isIPhone&&!navigator.standalone?'<br>FOR FULL SCREEN: SHARE → ADD TO HOME SCREEN':'')+'</div>';document.body.appendChild(ui);
   setTimeout(()=>{const h=document.getElementById('mhint');if(h)h.style.opacity=0;},isIPhone?9000:6000);
   const cv=R.domElement;cv.style.touchAction='none';
   const joy=document.getElementById('mjoy'),knob=document.getElementById('mknob'),jump=document.getElementById('mjump');
   if(!mobUA)jump.style.display='none';
-  const mic=document.getElementById('mmic');mic.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();ensureAudio();micStart();
-    if(!MICSTREAM){mic.textContent='MIC…';setTimeout(()=>{mic.textContent=MICSTREAM?'MIC ON':'NO MIC';},1500);return;}
-    const tr=MICSTREAM.getAudioTracks()[0];tr.enabled=!tr.enabled;mic.textContent=tr.enabled?'MIC ON':'MIC OFF';mic.classList.toggle('off',!tr.enabled);}); // mute yourself (others still hear you breathe-free)
   document.getElementById('mpanel').addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();mobPanel(!MOBILE.panel);playClip(MOBILE.panel?'grab':'release');});
   document.querySelector('#mhold button').addEventListener('pointerdown',e=>{e.stopPropagation();mobHold(null);});
   document.querySelector('#msel .ok').addEventListener('pointerdown',e=>{e.stopPropagation();mobSelect(null);});
+  document.querySelector('#mwire button').addEventListener('pointerdown',e=>{e.stopPropagation();MENU.wire=false;MOBILE.wireFrom=null;MWIRE.visible=false;mobWireChip();});
   document.querySelector('#msel .del').addEventListener('pointerdown',e=>{e.stopPropagation();const o=MOBILE.sel;if(!o)return;const cs=cellsOf(o);cs.forEach(c=>dropCell(c));o.dead=true;new Set(cs.map(c=>c.t)).forEach(t=>drawType(t));saveBuild();mobSelect(null);playClip('release');});
   let jid=null,jx=0,jy=0;const looks=new Map();
   const panelHit=(x,y)=>{if(!MOBILE.panel||MENU.open<.9)return null;const ray=mobRay(x,y),g=MENU.g,n=V(0,0,1).applyQuaternion(g.quaternion),pl=new T.Plane().setFromNormalAndCoplanarPoint(n,g.position),pt=ray.intersectPlane(pl,V());
@@ -3067,7 +3104,9 @@ function mobUI(){
     else{const L={x,y,x0:x,y0:y,t0:performance.now(),mode:'look'};
       const ph=panelHit(x,y);
       if(ph){L.mode='panel';L.ly=ph.l.y;}
-      else if(!MOBILE.hold){const hit=mobPartHit(mobRay(x,y));if(hit&&hit.c&&(nameOf(hit.c)==='LEVER'||(nameOf(hit.c)==='DELAY'&&hit.g&&hit.g.slide&&(()=>{let o=hit.obj;while(o){if(o===hit.g.slide)return true;o=o.parent;}return false;})()))&&head().distanceTo(hit.point)<5){L.mode='lever';L.hit=hit;}}
+      else if(wiring()&&!MOBILE.hold){const pt=mobPortAt(x,y);if(pt||MOBILE.wireFrom){L.mode='wire';L.from=pt||MOBILE.wireFrom;L.port=pt;
+        const e2=head(),RR2=V(Math.cos(MOBILE.face),0,-Math.sin(MOBILE.face)),wp0=L.from.m.getWorldPosition(V());MOBILE.reach={hand:wp0.clone().sub(e2).dot(RR2)>=0?1:0,p:wp0,n:V(0,1,0),t:0,mode:'lever'};}}
+      if(L.mode==='look'&&!MOBILE.hold&&!wiring()){const hit=mobPartHit(mobRay(x,y));if(hit&&hit.c&&(nameOf(hit.c)==='LEVER'||(nameOf(hit.c)==='DELAY'&&hit.g&&hit.g.slide&&(()=>{let o=hit.obj;while(o){if(o===hit.g.slide)return true;o=o.parent;}return false;})()))&&head().distanceTo(hit.point)<5){L.mode='lever';L.hit=hit;}}
       if(L.mode==='look'&&MOBILE.sel){const hd=mobHandleAt(x,y);if(hd){L.mode='handle';const o=MOBILE.sel,cs=cellsOf(o)[0],a=V(0,0,0);a.setComponent(hd.userData.ax,1);
         TOUCHH.drag={o,ax:hd.userData.ax,sg:hd.userData.sg,p0:hd.position.clone(),n:0,col:cs?.col,nc:cs?.nc,axisDir:a};MOBILE.drag=TOUCHH.drag;playClip('grab');}}
       if(L.mode==='look'&&!MOBILE.panel)L.hold=setTimeout(()=>{if(Math.hypot(L.x-L.x0,L.y-L.y0)<12){const c=mobCellAt(mobRay(L.x,L.y));if(c){mobSelect(c.o);navigator.vibrate?.(30);playClip('grab');L.mode='done';}}},450); // press and hold: select
@@ -3078,6 +3117,7 @@ function mobUI(){
     const L=looks.get(e.pointerId);if(!L)return;
     if(L.mode==='panel'){const ph=panelHit(e.clientX,e.clientY);if(ph){const dy=ph.l.y-L.ly;MENU.scroll+=dy;MENU.scrollV=dy*60;L.ly=ph.l.y;}}
     else if(L.mode==='handle'){dragUpdate(TOUCHH,mobDragTo(mobRay(e.clientX,e.clientY)));}
+    else if(L.mode==='wire'){const a=L.from.m.getWorldPosition(V()),ray=mobRay(e.clientX,e.clientY),d=a.distanceTo(MCAM.position),b=ray.origin.clone().addScaledVector(ray.direction,d);mobWireLine(a,b);if(MOBILE.reach)MOBILE.reach.p.copy(b);} // the wire follows your finger (and so does your ape's hand)
     else if(L.mode==='lever'){if(!L.started&&Math.hypot(e.clientX-L.x0,e.clientY-L.y0)>8){L.started=mobLeverStart(L.hit);}if(L.started)mobLeverMove(mobRay(e.clientX,e.clientY));}
     else if(L.mode==='look'){const others=[...looks.entries()].filter(([id,o])=>id!==e.pointerId&&o.mode==='look');
       if(others.length){const O=others[0][1],d0=Math.hypot(L.x-O.x,L.y-O.y),d1=Math.hypot(e.clientX-O.x,e.clientY-O.y);clearTimeout(L.hold);clearTimeout(O.hold);L.pinch=O.pinch=true; // two fingers: pinch to zoom
@@ -3089,6 +3129,9 @@ function mobUI(){
     const L=looks.get(e.pointerId);looks.delete(e.pointerId);if(!L)return;clearTimeout(L.hold);
     const tap=!L.pinch&&performance.now()-L.t0<350&&Math.hypot(L.x-L.x0,L.y-L.y0)<12;
     if(L.mode==='handle'){TOUCHH.drag=null;MOBILE.drag=null;saveBuild();playClip('release');return;}
+    if(L.mode==='wire'){MWIRE.visible=false;if(MOBILE.reach)MOBILE.reach.mode='done';const end=mobPortAt(L.x,L.y);
+      if(end&&end.m!==L.from.m){mobWireLink(L.from,end);MOBILE.wireFrom=null;}else if(tap&&L.port){MOBILE.wireFrom=MOBILE.wireFrom&&MOBILE.wireFrom.m!==L.port.m?(mobWireLink(MOBILE.wireFrom,L.port),null):L.port;} // tapped one circle: wait for the second
+      else MOBILE.wireFrom=null;mobWireChip();return;}
     if(L.mode==='lever'){if(L.started)mobLeverEnd();else if(tap&&nameOf(L.hit.c)==='LEVER')mobLeverFlip(L.hit);else if(tap)mobTapWorld(L.x,L.y);return;}
     if(!tap||e.type==='pointercancel')return;
     if(L.mode==='panel'){mobPanelTap(L.x,L.y);return;}
@@ -3152,6 +3195,7 @@ function mobileUpdate(dt){
       const into=vel.dot(n);if(into<0)vel.addScaledVector(n,-into);}}
   if(ground){const under=boxes.find(b=>b.kind===ICY&&b.distanceToPoint(rig.position.clone().add(V(0,-.05,0)))<.08);iceUnder=!!under;}
   M.onIce=iceUnder;
+  if(ground){const belt=conveyorAt(rig.position.clone().add(V(0,.02,0)));if(belt){rig.position.addScaledVector(belt,dt);M.hands.forEach(H=>{if(H.plant&&!H.swing)H.plant.addScaledVector(belt,dt);});}} // the belt carries you (and your planted hands)
   if(ground&&!M.ground&&!wet&&vy0<-2.5){M.dip=Math.min(.16,-vy0*.025);M.dipV=0;thud(-vy0*.6,head().add(V(0,-M.H,0)),1);} // landing: the body sinks into it, then springs back
   M.ground=ground;if(!ground)M.airT+=dt;else M.airT=0;
   if(rig.position.y<-8)die('out'); // fell off the map
@@ -3171,15 +3215,14 @@ function mobileUpdate(dt){
     L.ty=Math.max(-1,Math.min(1,dy));L.tp=Math.max(-.7,Math.min(.55,Math.asin(Math.max(-1,Math.min(1,vd.y)))+.3));}
   const G=M.gest;if(G&&G.look){L.ty=G.look[0];L.tp=G.look[1];}
   L.y+=(L.ty-L.y)*(1-Math.exp(-9*dt));L.p+=(L.tp-L.p)*(1-Math.exp(-9*dt));
-  if(still&&!M.gest&&M.idleT>4){M.gestNext=(M.gestNext??(3+Math.random()*4))-dt;
-    if(M.gestNext<=0){const kinds=['scratch','hand','drum'],k=kinds[Math.floor(Math.random()*kinds.length)];
-      M.gest={kind:k,t:0,dur:{beat:1.9,scratch:2.2,hand:2.4,drum:1.5}[k],hand:Math.random()<.5?0:1};M.gestNext=7+Math.random()*7;}}
   if(M.gest){M.gest.t+=dt;if(M.gest.t>=M.gest.dur||!still){M.gest=null;M.hands.forEach(H=>{H.plant=null;H.swing=null;});}} // moving cancels it
   const chest=M.gest&&M.gest.kind==='beat'?Math.min(1,M.gest.t*4,(M.gest.dur-M.gest.t)*4):0; // rears up a little to beat its chest
-  cam.position.set(0,M.H-bob-Math.max(0,M.dip)-(M.crouch>0?.09:0)+idleK*(.012*breath)+chest*.12,0);
+  const swayT=M.clock*Math.PI*2/4.8,sway=Math.sin(swayT)+.25*Math.sin(swayT*2.3+1.7),rock=Math.sin(M.clock*Math.PI*2/3.4+1.1); // slow and a little uneven, like a real animal
+  const FFi=V(-Math.sin(M.face),0,-Math.cos(M.face)),RRi=V(Math.cos(M.face),0,-Math.sin(M.face));
+  cam.position.set(0,M.H-bob-Math.max(0,M.dip)-(M.crouch>0?.09:0)+idleK*(.012*breath-.008*Math.abs(sway)),0).addScaledVector(RRi,idleK*.045*sway).addScaledVector(FFi,idleK*.018*rock); // weight on one arm, then the other
   const pitch=M.climb?.25:wet?-.05:-.32+M.walk*.12+(M.ground?0:Math.max(-.3,Math.min(.3,vel.y*.05)));
   const roll=runG?0:M.walk*.05*Math.sin(M.phase*Math.PI*2);
-  cam.rotation.set(pitch+(M.climb||wet?0:L.p)+idleK*.02*breath,M.face+(M.climb?0:L.y),roll+idleK*.035*shift);rig.updateMatrixWorld(true);
+  cam.rotation.set(pitch+(M.climb||wet?0:L.p)+idleK*(.02*breath+.03*rock),M.face+(M.climb?0:L.y),roll-idleK*.07*sway);rig.updateMatrixWorld(true); // leaning into the arm it's resting on
   // ---- the hands
   const eye2=head(),stride=.34+.26*Math.min(1,hs/3.6);
   const shoulder=s=>eye2.clone().addScaledVector(FF,-.32).add(V(0,-.17,0)).addScaledVector(RR,s*.17);
@@ -3303,6 +3346,7 @@ R.setAnimationLoop(t=>{
     if(death.state==='dying'){deathUpdate(dt);pose(dt);mouthUpdate(dt);netUpdate(dt);}
     else{mobileUpdate(dt);pose(dt);if(MOBILE.reach){const i=MOBILE.reach.hand,h=hands[i],H=MOBILE.hands[i];if(h.liveT&&!POKE)H.tipOff=fingerTip(h).sub(h.liveT);}
       mouthUpdate(dt);hands.forEach((h,i)=>h.g.visible=!!(MOBILE.reach&&MOBILE.reach.hand===i&&MOBILE.reach.mode==='poke'));partsUpdate(dt);hands.forEach(h=>h.g.visible=true);pokeUpdate(dt);if(MOBILE.panel||MENU.open>0)menuUpdate(dt);mobSelDraw();hlSync();waterUpdate(dt);windUpdate(dt);netUpdate(dt);if(deathFade>0)deathFade=Math.max(0,deathFade-dt/DEATH.in);}
+    mobWireChip();if(MOBILE.wireFrom&&!MWIRE.visible){const a=MOBILE.wireFrom.m.getWorldPosition(V());MOBILE.wireFrom.m.scale.setScalar(1.3+.2*Math.sin(performance.now()*.006));}
     mobileCam(dt);}
   sunFollow(R.xr.isPresenting||MOBILE.on?head():cam.getWorldPosition(V()));aoUpdate(performance.now());
   if(MOBILE.on){const fv=fadeMesh.visible;fadeMesh.visible=false;R.render(scene,MCAM);fadeMesh.visible=fv;}
