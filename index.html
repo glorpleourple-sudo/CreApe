@@ -397,7 +397,7 @@ function move(dt){
       h.swimPrev=inWater(p)?rel:null;if(!h.swimPrev&&h.stroke)h.stroke.pow=0;}
     if(vel.length()>4.5)vel.setLength(4.5);
   }
-  else{vel.y-=(vel.y>0?11:15.5)*dt;if(vel.y<-30)vel.y=-30;hands.forEach(h=>h.swimPrev=null);} // heavier: up slows quickly and down comes fast (no floaty hang time); no gravity while flying
+  else{vel.y-=9.8*dt;hands.forEach(h=>h.swimPrev=null);} // no gravity while flying
   rig.position.addScaledVector(vel,dt);
   const pushed=V(0,0,0); // how far collisions shoved you this frame: not something you did, so it never counts toward a jump
   for(const[drop,r]of[[0,HEAD],[.33,.2]]){
@@ -567,10 +567,11 @@ function mouthSetup(mesh){
 }
 function mouthDraw(w,h,nose=1,eye=1,F=MOUTH){ // F: which face to draw on (yours by default, or another player's)
   const M=MOUTH,g=F.g,sx=M.sx,key=w.toFixed(1)+'x'+h.toFixed(1)+'n'+nose.toFixed(2)+'e'+eye.toFixed(2);if(!g||key===F.drawn)return;F.drawn=key;
-  g.drawImage(h<3?M.base:M.clean,0,0); // closed: the face's own mouth
+  g.drawImage(h<3&&w>=0?M.base:M.clean,0,0); // closed: the face's own mouth (w below 0: muted)
   if(eye<.98){g.drawImage(M.noEyes,40*sx,60*sx,180*sx,60*sx,40*sx,60*sx,180*sx,60*sx); // blinking: the painted eyes go, and squashed ones are drawn
     for(const ex of[73.8,177.4]){g.beginPath();g.ellipse(ex*sx,(89+3*(1-eye))*sx,8.3*sx,Math.max(1.1,9.2*eye)*sx,0,0,Math.PI*2);g.fillStyle='#050505';g.fill();}}
   if(h>=3){g.save();g.translate(131*sx,209*sx);g.beginPath();g.ellipse(0,0,w/2*sx,h/2*sx,0,0,Math.PI*2);g.fillStyle='#000';g.fill();g.restore();} // plain black
+  if(w<0){g.save();g.translate(131*sx,209*sx);g.strokeStyle='#000';g.lineWidth=6*sx;g.lineCap='round';g.beginPath();g.moveTo(-14*sx,-10*sx);g.lineTo(14*sx,10*sx);g.moveTo(14*sx,-10*sx);g.lineTo(-14*sx,10*sx);g.stroke();g.restore();} // muted or no mic: an X for a mouth
   if(nose>1.005)for(const nx of[117,140]){g.beginPath();g.ellipse(nx*sx,145.5*sx,3.4*nose*sx,2.5*nose*sx,0,0,Math.PI*2);g.fillStyle='#070707';g.fill();} // nostrils flare a touch
   F.tex.needsUpdate=true;
 }
@@ -617,7 +618,7 @@ function mouthUpdate(dt){
   if(M.testEye!=null)M.eye=M.testEye;
   if(M.eye<1)M.at=0; // a blink is quick: don't skip its frames
   const now=performance.now();if(now-M.at<33)return;M.at=now; // redraw at most 30 times a second
-  M.sent=[Math.round(M.shape.w*2)/2,M.o<.12?0:Math.round(M.shape.h*2)/2,1+Math.round(M.breath*20)/100,Math.round(M.eye*10)/10];mouthDraw(...M.sent); // (other players get the same numbers) // nostrils: at most 20% bigger // half-pixel steps keep the growing smooth
+  M.sent=[Math.round(M.shape.w*2)/2,M.o<.12?0:Math.round(M.shape.h*2)/2,1+Math.round(M.breath*20)/100,Math.round(M.eye*10)/10];if(MICMUTE||MICNO){M.sent[0]=-1;M.sent[1]=0;}mouthDraw(...M.sent); // (other players get the same numbers) // nostrils: at most 20% bigger // half-pixel steps keep the growing smooth
 }
 function hideHead(mesh){
   const g=mesh.geometry,head=mesh.skeleton.bones.findIndex(b=>b.name==='Head'),
@@ -712,8 +713,54 @@ function setupAvatar(model){
     r.off=[r.fore.position.clone(),r.hand.position.clone()];
     rigs[side]=r;
   }
+  {const done=new Set();model.traverse(o=>{if(o.isSkinnedMesh)for(const g of[o.geometry,o.ghost&&o.ghost.geometry])if(g&&!done.has(g)){done.add(g);softFingers(o,g);}});}
   stretchBones(avatar.mesh);mouthSetup(avatar.mesh);
   avatar.scale.setScalar(.009);scene.add(avatar);
+}
+// soft fingers: the model's finger tips narrow to sharp points, so round each one off into a soft, chubby tip
+function softFingers(mesh,g){
+  const sk=mesh.skeleton,P=g.attributes.position,N=g.attributes.normal,I=g.attributes.skinIndex,W=g.attributes.skinWeight;if(!sk||!P||!I||!W)return;
+  const p=V(),rv=V();
+  for(const n of['Index','Middle','Thumb'])for(const s of['L','R']){
+    const bi=sk.bones.findIndex(b=>b.name===n+'2_'+s);if(bi<0)continue;
+    const vs=[];for(let v=0;v<P.count;v++){let w=0;for(let k=0;k<4;k++)if(I.array[v*4+k]===bi)w+=W.array[v*4+k];if(w>.5)vs.push(v);}
+    if(vs.length<8)continue;
+    // the finger's own shape tells us its direction: the tip is the point farthest from its middle, the knuckle end is the far side from the tip
+    const mid=V();for(const v of vs)mid.add(p.fromBufferAttribute(P,v));mid.divideScalar(vs.length);
+    const b1=sk.bones.findIndex(b=>b.name===n+'1_'+s),K=V();let kn=0; // the knuckle before it: the tip is the point farthest from there
+    if(b1>=0)for(let v=0;v<P.count;v++){let w=0;for(let k=0;k<4;k++)if(I.array[v*4+k]===b1)w+=W.array[v*4+k];if(w>.5){K.add(p.fromBufferAttribute(P,v));kn++;}}
+    const from=kn?K.divideScalar(kn):mid;
+    let tip=null,far=0;for(const v of vs){p.fromBufferAttribute(P,v);const d=p.distanceTo(from);if(d>far){far=d;tip=p.clone();}}
+    if(n==='Thumb'){far=0;for(const v of vs){const d=p.fromBufferAttribute(P,v).distanceTo(tip);if(d>far)far=d;}} // the thumb's own length
+    if(n==='Thumb'){ // the thumb is a flat wedge, not a tube: round its point off into a little ball instead
+      const D=far*.75,near=vs.filter(v=>p.fromBufferAttribute(P,v).distanceTo(tip)<D);if(near.length<4)continue;
+      const C=V();for(const v of near)C.add(p.fromBufferAttribute(P,v));C.divideScalar(near.length);
+      const ds=near.map(v=>p.fromBufferAttribute(P,v).distanceTo(C)).sort((x,y)=>x-y),Rr=ds[ds.length>>1];
+      for(const v of near){p.fromBufferAttribute(P,v);const d=p.distanceTo(tip),f=Math.min(1,Math.max(0,(D-d)/(D*.5))),k=f*f*(3-2*f);
+        const dir=p.clone().sub(C);if(dir.lengthSq()<1e-12)continue;dir.normalize();
+        const q=p.clone().lerp(C.clone().addScaledVector(dir,Rr),k);P.setXYZ(v,q.x,q.y,q.z);
+        if(N){const nn=V().fromBufferAttribute(N,v).lerp(dir,k).normalize();N.setXYZ(v,nn.x,nn.y,nn.z);}}
+      continue;}
+    const byTip=vs.map(v=>[p.fromBufferAttribute(P,v).distanceTo(tip),v]).sort((x,y)=>y[0]-x[0]).slice(0,Math.max(4,vs.length>>2));
+    const J=V();for(const[,v]of byTip)J.add(p.fromBufferAttribute(P,v));J.divideScalar(byTip.length);
+    const a=tip.clone().sub(J).normalize(),L=tip.distanceTo(J);
+    const base=[];for(const v of vs){p.fromBufferAttribute(P,v).sub(J);const t=p.dot(a);if(t>L*.05&&t<L*.35)base.push(rv.copy(p).addScaledVector(a,-t).length());}
+    if(!base.length)continue;base.sort((x,y)=>x-y);
+    const midR=[];for(const v of vs){p.fromBufferAttribute(P,v).sub(J);const t=p.dot(a);if(t>L*.35&&t<L*.75)midR.push(rv.copy(p).addScaledVector(a,-t).length());}midR.sort((x,y)=>x-y);
+    const Rc=Math.max(base[base.length>>1]*.9,midR.length?midR[midR.length>>1]*.75:0); // as thick as the finger near its knuckle (or its fat middle, for the little one)
+    let c0=0;for(const v of vs){p.fromBufferAttribute(P,v).sub(J);const t=p.dot(a);if(rv.copy(p).addScaledVector(a,-t).length()>L*.05)c0=Math.max(c0,t);} // the last ring before the point
+    const end=Math.min(L,c0+Rc*.75),ctr=J.clone().addScaledVector(a,c0-Rc*.25); // the point comes back to just past that ring: a short round cap
+    for(const v of vs){
+      p.fromBufferAttribute(P,v).sub(J);let t=p.dot(a);rv.copy(p).addScaledVector(a,-t);const r=rv.length();
+      if(t<L*.35)continue; // the knuckle end is already fine
+      t=Math.min(t,end);
+      const dir=r>1e-6?rv.clone().divideScalar(r):null,rn=dir?Math.max(r,Rc):0;
+      const q=J.clone().addScaledVector(a,t);if(dir)q.addScaledVector(dir,rn);
+      P.setXYZ(v,q.x,q.y,q.z);
+      if(N){const nn=t>c0-Rc*.25?q.clone().sub(ctr).normalize():dir||a;N.setXYZ(v,nn.x,nn.y,nn.z);} // smooth, rounded shading
+    }
+  }
+  P.needsUpdate=true;if(N)N.needsUpdate=true;g.computeBoundingSphere();
 }
 /* stretchy arms: each arm segment gets a helper bone that can scale along the bone's length only. The fur that followed
    the upper arm (or forearm) now follows its helper, so a long reach stretches the whole segment evenly, not just the wrist. */
@@ -762,20 +809,6 @@ function reach(r,target,q,yaw,most=6){
   aim(r.arm,r.fore,elbow);aim(r.fore,r.hand,target);
   setWorld(r.hand,basis(X(V(0,-1,0),q),X(V(0,0,-1),q)).multiply(r.frame));
 }
-function bodyWeight(eye,yaw,dt){ // a heavy body hanging from your neck: it lags, swings and settles instead of floating along with your head
-  const W=avatar.sw||(avatar.sw={p:0,r:0,y:0,vp:0,vr:0,vy:0,ev:V(),acc:V(),last:null});
-  if(MOBILE.on||dt<=0||dt>.1){W.last=null;return;}
-  if(!W.last||W.last.distanceTo(eye)>1.5*SIZE){W.last=eye.clone();W.ev.set(0,0,0);return;} // first frame, or a teleport
-  const v=eye.clone().sub(W.last).divideScalar(dt*SIZE),dv=v.clone().sub(W.ev).clampLength(0,8),a=dv.clone().divideScalar(dt);W.last.copy(eye);W.ev.copy(v);
-  a.clampLength(0,30);W.acc.lerp(a,1-Math.exp(-14*dt)); // steady it: tracking jitter shouldn't shake the body
-  const FF=X(V(0,0,-1),yaw),RR=X(V(1,0,0),yaw),af=W.acc.dot(FF),as=W.acc.dot(RR),ay=W.acc.y;
-  W.vp-=dv.dot(FF)*.35;W.vr+=dv.dot(RR)*.3;W.vy-=dv.y*.25; // a sudden start, stop or landing kicks the body, and it swings (or squashes) from there
-  // swing: it leans into speeding up, swings past when you stop, and wobbles back (a soft, damped pendulum)
-  const tp=Math.max(-.5,Math.min(.5,-af*.03)),tr=Math.max(-.4,Math.min(.4,as*.025));
-  W.vp+=(55*(tp-W.p)-7*W.vp)*dt;W.p+=W.vp*dt;W.vr+=(55*(tr-W.r)-7*W.vr)*dt;W.r+=W.vr*dt;
-  W.p=Math.max(-.6,Math.min(.6,W.p));W.r=Math.max(-.5,Math.min(.5,W.r));
-  // sag: landing squashes it down, jumping up leaves it hanging a moment behind, then it springs back
-  const ty=Math.max(-.09,Math.min(.05,-ay*.0035));W.vy+=(110*(ty-W.y)-11*W.vy)*dt;W.y+=W.vy*dt;W.y=Math.max(-.1,Math.min(.06,W.y));}
 function pose(dt){
   if(!avatar)return;
   const eye=head(),look=X(V(0,0,-1),wq(cam));
@@ -794,9 +827,7 @@ function pose(dt){
   }
   const yaw=new T.Quaternion().setFromAxisAngle(V(0,1,0),bodyYaw);
   avatar.quaternion.setFromAxisAngle(V(0,1,0),bodyYaw+Math.PI);
-  bodyWeight(eye,yaw,dt);
   avatar.scale.setScalar(.009*SIZE);avatar.position.copy(eye).add(X(V(0,-.16,.35).multiplyScalar(SIZE),yaw)).sub(X(avatar.head.clone().multiplyScalar(.009*SIZE),avatar.quaternion));
-  if(avatar.sw)avatar.position.y+=avatar.sw.y*SIZE;
   avatar.updateMatrixWorld(true);
   // the body leans up and down with your gaze; the head turns left and right on top of that
   {const hb=avatar.neck,tr=avatar.torso,[tp,tq,ts]=avatar.torsoRest;
@@ -810,8 +841,8 @@ function pose(dt){
       reachLean=Math.max(-.15,Math.min(.6,(fwd-.3)*.8+(down-.55)*.5));roll+=Math.max(-.35,Math.min(.35,side*.55));}
     avatar.reach=(avatar.reach||0)+(reachLean-(avatar.reach||0))*(1-Math.exp(-8*dt));
     avatar.roll=(avatar.roll||0)+(roll-(avatar.roll||0))*(1-Math.exp(-8*dt));
-    const sw=avatar.sw||{p:0,r:0},lean=Math.max(-1.1,Math.min(1.1,.8*Math.atan2(look.y,Math.hypot(look.x,look.z))-avatar.reach+sw.p));
-    setWorld(hb,new T.Quaternion().setFromAxisAngle(FFb,avatar.roll+sw.r).multiply(new T.Quaternion().setFromAxisAngle(RRb,lean)).multiply(wq(hb)));
+    const lean=Math.max(-1,Math.min(1,.8*Math.atan2(look.y,Math.hypot(look.x,look.z))-avatar.reach));
+    setWorld(hb,new T.Quaternion().setFromAxisAngle(FFb,avatar.roll).multiply(new T.Quaternion().setFromAxisAngle(RRb,lean)).multiply(wq(hb)));
     const held=tr.matrixWorld.clone(); // the leaned body
     // now turn the head (left/right, plus a sideways tilt when you tip your head), and undo that on the torso so only the head swings
     const tilt=tiltNow-avatar.roll; // the body already took some of the tilt
@@ -886,7 +917,8 @@ SOUNDS.glass=["SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjYwLjE2LjEwMAAAAAAAAAAAAAAA//uUw
 SOUNDS.slide=[A[5]];
 SOUNDS.grab=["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"];
 SOUNDS.release=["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qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqozyVBqTEFNRTMuMTAwqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq//uSxDsDwFACAA2AACAEAEAAYAAEqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqkxBTUUzLjEwMKqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqv/7ksQ5A8AAAaQAAAAgAAA0gAAABKqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqpMQU1FMy4xMDCqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqr/+5LEOQPAAAGkAAAAIAAANIAAAASqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"];
-let AC=null;const SFX={};let MIX=null,RECAUDIO=null,MIC=null,MUFFLE=null,OUT=null,MICSTREAM=null;
+let AC=null;const SFX={};let MIX=null,RECAUDIO=null,MIC=null,MUFFLE=null,OUT=null,MICSTREAM=null,MICMUTE=false,MICNO=false; // MICNO: no microphone (no permission, or none there)
+function micMute(on){MICMUTE=on;if(MICSTREAM)MICSTREAM.getAudioTracks().forEach(t=>t.enabled=!on);} // muted: you send silence to everyone (and to recordings)
 function playClip(k){if(!AC||!SFX[k]||!SFX[k].length)return;const src=AC.createBufferSource();src.buffer=SFX[k][0];src.connect(MIX);src.start();}
 const GLASSY=0xbfe8ff,SNOWY=0xeef3f7; // glass blocks; snow
 const SURFACE={[0x9fd4ff]:{n:'stone',rate:1.5,vol:.5},[GLASSY]:{n:'glass',rate:1,vol:.8},[0x4f9a45]:{n:'grass',rate:1,vol:.9},[0x7a5a3a]:{n:'dirt',rate:1,vol:.9},[0x8d959c]:{n:'stone',rate:1,vol:1},
@@ -906,11 +938,12 @@ function ensureAudio(){
 }
 // your microphone: feeds the talking mouth and (only) recordings. It never plays out of the speakers.
 function micStart(){
-  if(MIC||MIC===false||!AC||!navigator.mediaDevices?.getUserMedia)return;MIC=false;
+  if(AC&&!navigator.mediaDevices?.getUserMedia){MICNO=true;if(window.micKeys)micKeys();return;}
+  if(MIC||MIC===false||!AC)return;MIC=false;
   navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:false,autoGainControl:false}}).then(m=>{
-    MICSTREAM=m;MIC=AC.createMediaStreamSource(m);if(RECAUDIO)MIC.connect(RECAUDIO);if(window.netMic)netMic(m);
+    MICSTREAM=m;MICNO=false;micMute(MICMUTE);if(window.micKeys)micKeys();MIC=AC.createMediaStreamSource(m);if(RECAUDIO)MIC.connect(RECAUDIO);if(window.netMic)netMic(m);
     MOUTH.an=AC.createAnalyser();MOUTH.an.fftSize=2048;MOUTH.an.smoothingTimeConstant=.4;MIC.connect(MOUTH.an);
-  }).catch(()=>{MIC=false;});
+  }).catch(()=>{MIC=false;MICNO=true;if(window.micKeys)micKeys();});
 }
 function tapSound(h){
   if(!AC||!h.last)return;
@@ -1026,7 +1059,7 @@ const BTYPES=[ // name, look, what it sounds like when you tap it
   ['HAY',{map:TEX.hay},GRASS],['OBSIDIAN',{map:TEX.obsidian},ROCK]
 ,
   ['CYLINDER',{map:skins[PLANK]},PLANK],['PIPE',{color:0x3fae4a},ROCK],['BUTTON',{color:0x6b6f76,map:TEX.panel},ROCK],['MOTOR',{color:0x3b4250,map:TEX.panel},ROCK],['CONVEYOR',{color:0x2c2f35,map:TEX.panel},ROCK],['DISPLAY',{color:0x22272d,map:TEX.panel},ROCK],['PISTON',{color:0x8a6a3a,map:TEX.panel},ROCK],['TIMER',{color:0x2e3f5c,map:TEX.panel},ROCK],['DOOR',{map:skins[PLANK],color:0xc07a48},PLANK],['TRAPDOOR',{map:skins[PLANK],color:0x8f6a46},PLANK]
-,['WATER',{map:WATERTEX,transparent:true,opacity:.68,depthWrite:false,side:T.DoubleSide},PLANK],['LEVER',{color:0x555a62,map:TEX.panel},ROCK],['EXACT GATE',{color:0x4b3a7a,map:TEX.panel},ROCK],['GREATER GATE',{color:0x7a4a2a,map:TEX.panel},ROCK],['LESS GATE',{color:0x2a5f6a,map:TEX.panel},ROCK],['LIGHT',{color:0x5a5e66,map:TEX.panel},ROCK],['SIGN',{map:skins[PLANK],color:0xffe6c4,emissive:0x2a2014},PLANK],['SPEAKER',{color:0x2c2f35,map:TEX.panel},ROCK],['NOTE',{map:skins[PLANK],color:0xc08a5a},PLANK],['DELAY',{map:skins[ROCK],color:0x9aa0a6},ROCK],['DUMMY',{color:0x6a5a46,map:TEX.panel},ROCK]
+,['WATER',{map:WATERTEX,transparent:true,opacity:.68,depthWrite:false,side:T.DoubleSide},PLANK],['LEVER',{color:0x555a62,map:TEX.panel},ROCK],['EXACT GATE',{color:0x4b3a7a,map:TEX.panel},ROCK],['GREATER GATE',{color:0x7a4a2a,map:TEX.panel},ROCK],['LESS GATE',{color:0x2a5f6a,map:TEX.panel},ROCK],['LIGHT',{color:0x5a5e66,map:TEX.panel},ROCK],['SIGN',{map:skins[PLANK],color:0xffe6c4,emissive:0x2a2014},PLANK],['SPEAKER',{color:0x2c2f35,map:TEX.panel},ROCK],['NOTE',{map:skins[PLANK],color:0xc08a5a},PLANK],['DELAY',{map:skins[ROCK],color:0x9aa0a6},ROCK],['DUMMY',{color:0x8e9196,visible:false},ROCK]
 ].map(([name,look,kind])=>({name,kind,mat:new T.MeshLambertMaterial(look)}));
 const cubeGeo=new T.BoxGeometry(1,1,1);
 const flat=g=>g.index?g.toNonIndexed():g;
@@ -1055,7 +1088,7 @@ const SHAPES={
   LEVER:flat(new T.BoxGeometry(1,.5,1).translate(0,-.25,0)), // a slab: half a block high
   CONVEYOR:flat(new T.BoxGeometry(1,.3,1).translate(0,-.35,0)), // a low belt, easy to step on
   DELAY:flat(new T.BoxGeometry(1,.5,1).translate(0,-.25,0)),
-  DUMMY:flat(new T.BoxGeometry(1,.5,1).translate(0,-.25,0)), // a low pad the NPC stands on
+  DUMMY:flat(new T.BoxGeometry(.6,.02,.6).translate(0,-.49,0)), // no pad any more: just a thin (hidden) plate on the floor of its cell
   LIGHT:(()=>{const list=[new T.BoxGeometry(.62,.26,.62).translate(0,-.37,0),new T.CylinderGeometry(.17,.2,.14,12).translate(0,-.19,0),new T.SphereGeometry(.34,16,12).translate(0,.1,0)].map(flat),g=new T.BufferGeometry();
     for(const[n,size]of[['position',3],['normal',3],['uv',2]])g.setAttribute(n,new T.Float32BufferAttribute(list.flatMap(f=>Array.from(f.attributes[n].array)),size));return g;})()
 };
@@ -1242,6 +1275,7 @@ function placeBlock(x,y,z,t,save=true,defer=false){
     for(const[k,dx,dz]of[[0,0,-1],[1,-1,0],[2,0,1],[3,1,0]]){if(!BUILD.cells.has(cellKey(x+dx,y,z+dz)))continue;const sc=dx*away.x+dz*away.z;if(sc>bs){bs=sc;best=k;}}
     if(best!==null){c.wall=1;c.face=best;}} // face k looks out along the side opposite that block
   if((c.face||c.wall)&&SHAPES[BTYPES[t].name])setBox(c);
+  if(BTYPES[t].name==='DUMMY'){const p=cam.getWorldPosition(V());c.npcH=Math.atan2(-(p.x-at.x),-(p.z-at.z));} // the NPC faces whoever placed it
   BUILD.cells.set(k,c);
   if(BTYPES[t].name==='PIPE'){c.o.path=[c];c.mesh=new T.Mesh(SHAPES.PIPE,BTYPES[t].mat);c.mesh.castShadow=c.mesh.receiveShadow=true;scene.add(c.mesh);if(!defer)drawType(t);}
   if(save)saveBuild();return c;
@@ -1285,6 +1319,7 @@ function loadData(text){try{const a=JSON.parse(text||'[]'),old=['GRASS','DIRT','
     const o=objs.get(id);if(!o){objs.set(id,c.o);c.o.uid=typeof id==='string'?id:newUid();} // keeps its id, so it's the same object for every player
     else if(o.path){addPiece(o,c);drawType(t);}
     else{o.x0=Math.min(o.x0,x);o.y0=Math.min(o.y0,y);o.z0=Math.min(o.z0,z);o.x1=Math.max(o.x1,x);o.y1=Math.max(o.y1,y);o.z1=Math.max(o.z1,z);c.o=o;}}}catch(e){}}
+try{const b=localStorage.getItem('creape-solo-backup');if(b!==null){localStorage.setItem('apetag-build',b);localStorage.removeItem('creape-solo-backup');}}catch(e){} // left a room by closing the page: your own build comes back
 loadData((()=>{try{return localStorage.getItem('apetag-build');}catch(e){return null;}})());
 
 /* ===== save board at spawn: press it with a fingertip ===== */
@@ -1629,7 +1664,7 @@ function decorate(name){ // drawn on a block one unit wide
   const g=new T.Group();g.ports=[];
   const port=(x,y,z,color)=>{const m=new T.Mesh(new T.SphereGeometry(.11,16,12),new T.MeshBasicMaterial({color}));m.position.set(x,y,z);m.renderOrder=901;g.add(m);g.ports.push(m);};
   if(name==='DUMMY'){ // a little ape standing on the pad (hidden once the real NPC steps out)
-    const fur=new T.MeshLambertMaterial({color:0x6b4a2f}),lite=new T.MeshLambertMaterial({color:0xd8b48a}),dk=new T.MeshBasicMaterial({color:0x111111}),mk=new T.Group();
+    const fur=new T.MeshLambertMaterial({color:0x8e9196}),lite=fur,dk=fur,mk=new T.Group(); // plain grey, no textures (the real ape model replaces it once it has loaded)
     const add=(geo,m,x,y,z)=>{const o=new T.Mesh(geo,m);o.position.set(x,y,z);mk.add(o);return o;};
     add(new T.SphereGeometry(.13,12,10),fur,0,.2,0).scale.set(1,1.15,.85);add(new T.SphereGeometry(.085,12,10),lite,0,.2,.05).scale.set(1,1.1,.6);
     add(new T.SphereGeometry(.1,12,10),fur,0,.43,0);add(new T.SphereGeometry(.065,10,8),lite,0,.41,.06);
@@ -1637,7 +1672,7 @@ function decorate(name){ // drawn on a block one unit wide
     add(new T.SphereGeometry(.014,6,6),dk,-.035,.45,.095);add(new T.SphereGeometry(.014,6,6),dk,.035,.45,.095);
     for(const sx of[-1,1]){const a=add(new T.CylinderGeometry(.04,.035,.3,8),fur,sx*.17,.2,.03);a.rotation.z=sx*.2;add(new T.SphereGeometry(.045,8,6),fur,sx*.2,.05,.03);
       add(new T.CylinderGeometry(.045,.04,.14,8),fur,sx*.065,.06,0);}
-    mk.position.y=.006;g.add(mk);g.userData.mini=mk;
+    mk.position.y=-.5;mk.scale.setScalar(1.6);g.add(mk);g.userData.mini=mk;
   }else if(name==='CONVEYOR'){ // a rubber belt with arrows that rolls toward -z (away from whoever placed it), between two rails
     port(.55,-.35,0,0x2f8bff); // one circle: it switches the whole line of belts
     const cv=document.createElement('canvas');cv.width=64;cv.height=128;const x=cv.getContext('2d');
@@ -1752,7 +1787,7 @@ function decorate(name){ // drawn on a block one unit wide
     const pivot=new T.Mesh(new T.CylinderGeometry(.06,.06,.2,14).rotateZ(Math.PI/2),chrome(0x9aa0a8));g.arm.add(pivot);
     const stick=new T.Mesh(new T.CylinderGeometry(.03,.035,.58,12),chrome(0xd5d9de));stick.position.y=.3;g.arm.add(stick);
     g.knob=new T.Mesh(new T.SphereGeometry(.11,20,14),flatMat(0x9e1b1b,80,0x777777));g.knob.position.y=.62;g.arm.add(g.knob);
-  }else{
+  }else if(name!=='DUMMY'){ // (the NPC block is only its ape)
     const color=0x2f8bff;
     for(const s of[-1,1]){port(s*.52,0,0,color);port(0,0,s*.52,color);}
     if(name==='MOTOR'){ // a turntable: whatever sits on it spins with it
@@ -2081,6 +2116,23 @@ function npcMake(c,g){
   const N={key:keyOf(c),ape:A,pos:V(g.position.x,top??g.position.y,g.position.z),home:V(g.position.x,0,g.position.z),h:Math.random()*Math.PI*2,state:'idle',st:0,wait:1+Math.random()*3,clip:'idle',ct:Math.random()*8,
     rgb,hp:4,dead:false,fall:0,ripped:[],gibs:[],kv:V(),flinch:0,body:null,geo0:null,hitAt:0,prev:null,blend:1,vy:0,tx:0,tz:0,cur:new Float32Array(NPC_SIZE),tmp:new Float32Array(NPC_SIZE)};
   return N;}
+const NPC_GREY=new T.MeshLambertMaterial({color:0x8e9196});
+function npcStatue(N,c){ // grey, no textures, standing still, facing the way it was placed
+  N.statue=true;N.ape.root.traverse(o=>{if(o.isSkinnedMesh)o.material=Array.isArray(o.material)?o.material.map(()=>NPC_GREY):NPC_GREY;});
+  if(c.npcH!==undefined)N.h=c.npcH;}
+function npcIcons(){ // the NPC in the build menu: the real ape model, grey and standing still (once the model has loaded)
+  if(npcIcons.done||!avatar||!avatar.mesh)return;npcIcons.done=true;
+  const pose=new Float32Array(NPC_SIZE);npcSample('idle',0,pose);const P=NPC_PACK;
+  for(const m of MENU.items){const d=m.userData;if(d.stairs||d.prop||!BTYPES[d.i]||BTYPES[d.i].name!=='DUMMY')continue;
+    const g=m.children.find(o=>o.userData&&o.userData.mini);if(!g)continue;
+    const A=netCloneApe([4,4,4],'NPC');scene.remove(A.tag);A.root.traverse(o=>{if(o.isSkinnedMesh)o.material=Array.isArray(o.material)?o.material.map(()=>NPC_GREY):NPC_GREY;});
+    for(let i=0;i<P.nb;i++)if(A.bones[i])A.bones[i].quaternion.set(pose[7+i*4],pose[8+i*4],pose[9+i*4],pose[10+i*4]);
+    P.vary.forEach((bi,k)=>{const o=7+P.nb*4+k*3;if(A.bones[bi])A.bones[bi].position.set(pose[o],pose[o+1],pose[o+2]);});
+    const f=.62/BLOCK; // a bit smaller than a placed one, so it fits its square
+    A.root.scale.setScalar(.009*f);A.root.position.set(pose[0]*f,-.5+pose[1]*f,pose[2]*f);A.root.quaternion.setFromAxisAngle(V(0,1,0),Math.PI).multiply(new T.Quaternion(pose[3],pose[4],pose[5],pose[6])); // facing you
+    A.root.position.applyAxisAngle(V(0,1,0),Math.PI);
+    A.root.traverse(o=>{o.frustumCulled=false;});g.add(A.root);g.userData.mini.visible=false;}
+}
 function npcFree(g){const N=g.npc;if(!N)return;npcGibsFree(N);bruisesClear(N.ape.root);scene.remove(N.ape.root);scene.remove(N.ape.tag);g.npc=null;}
 function npcBlend(a,b,k){ // a -> b: positions straight, turns kept as proper turns
   const nq=1+NPC_PACK.nb;
@@ -2095,7 +2147,8 @@ const wrapA=a=>Math.atan2(Math.sin(a),Math.cos(a));
 function npcTick(c,g,dt){
   let N=g.npc;
   const eye=head(),far=eye.distanceTo(g.position)>60;
-  if(!N){if(far)return;N=g.npc=npcMake(c,g);if(!N)return;if(g.userData.mini)g.userData.mini.visible=false;}
+  if(N&&!!N.statue===!!PLAY.on){npcFree(g);N=null;} // switched between building and playing: a fresh one
+  if(!N){if(far)return;N=g.npc=npcMake(c,g);if(!N)return;if(!PLAY.on)npcStatue(N,c);if(g.userData.mini)g.userData.mini.visible=false;}
   N.ape.root.visible=!far;N.ape.tag.visible=false;if(far)return; // no name over its head
   if(N.dead){npcGibs(N,dt);npcDead(N,dt);return;}
   if(N.rag){npcGibs(N,dt);npcRagStep(N,dt);if(N.rag.t>N.rag.knock&&(N.rag.grounded||N.rag.t>4.5))npcRagEnd(N);return;} // knocked down: a ragdoll for a moment
@@ -2110,7 +2163,8 @@ function npcTick(c,g,dt){
     const gy=ground(nx,nz);if(gy===null||gy>N.pos.y+.45||gy<N.pos.y-.6)return false;
     N.pos.x=nx;N.pos.z=nz;N.pos.y+=(gy-N.pos.y)*(1-Math.exp(-20*dt));return true;};
   const idle=()=>{N.state='idle';N.st=0;N.wait=3+Math.random()*5;npcClip(N,'idle',Math.random()*9);};
-  if(!npcAuth())npcFollow(N,dt,aim);
+  if(N.statue){N.clip='idle';N.ct=0;N.blend=1;N.kv.set(0,0,0);} // building: grey and frozen
+  else if(!npcAuth())npcFollow(N,dt,aim);
   else if(N.state==='idle'){
     if(near<5)aim(Math.atan2(-dx,-dz));else aim(N.h); // looks at you (slowly)
     if(N.st>N.wait){const r=Math.random();
@@ -2262,6 +2316,7 @@ function npcDead(N,dt){ // dead: a ragdoll that bleeds, stays down a while, then
   if(N.st>9){N.pooled=false;npcRagEnd(N);npcRestore(N);}}
 
 function partsUpdate(dt){
+  npcIcons();
   const doors=anchors();
   for(const[c,g]of PARTS)if(BUILD.cells.get(keyOf(c))!==c||(isDoor(c)&&doors.get(c.o)!==c)){npcFree(g);scene.remove(g);PARTS.delete(c);}
   for(const c of BUILD.cells.values()){
@@ -2962,18 +3017,22 @@ const note=new T.Mesh(new T.PlaneGeometry(26,4),new T.MeshBasicMaterial({map:not
 let noteUntil=0;
 const say=text=>{paint(noteCv,noteTex,[text],'#14161b');note.visible=true;noteUntil=performance.now()+1500;};
 function drawKeys(){
-  for(const k of KEYS){k.m.visible=!k.third||mode==='third';paint(k.cv,k.tex,k.rec?[recDot.visible?'STOP':'REC']:k.live?[LIVE.on?'END':'LIVE']:k.lines,k.rec?(recDot.visible?'#e0302a':'#8a2a2a'):k.live?(LIVE.on?'#2f6fe0':'#22427a'):k.mode===mode?'#f08a24':'#383c47');}
+  for(const k of KEYS){k.m.visible=!k.third||mode==='third';paint(k.cv,k.tex,k.rec?[recDot.visible?'STOP':'REC']:k.live?[LIVE.on?'END':'LIVE']:k.mic?[MICNO?'NO MIC':MICMUTE?'MUTED':'MIC']:k.lines,k.rec?(recDot.visible?'#e0302a':'#8a2a2a'):k.live?(LIVE.on?'#2f6fe0':'#22427a'):k.mic?(MICNO?'#2a2c31':MICMUTE?'#4a4d55':'#2e7d46'):k.mode===mode?'#f08a24':'#383c47');}
   liveTag();
 }
-['SELFIE','1ST','3RD'].forEach((label,i)=>makeKey(-19.4+i*9.7,26.6,0,9.1,6,[label],()=>{mode=MODES[i];snap=true;},{mode:MODES[i]}));
+const TOPX=i=>-20.25+i*8.1; // six keys along the top
+['SELFIE','1ST','3RD'].forEach((label,i)=>makeKey(TOPX(i),26.6,0,7.6,6,[label],()=>{mode=MODES[i];snap=true;},{mode:MODES[i]}));
 let recAt=0;
-makeKey(9.7,26.6,0,9.1,6,['REC'],()=>{const now=performance.now();if(now-recAt>700){recAt=now;toggleRecording();}},{rec:true}); // the pause stops one shaky tap from starting and stopping
+makeKey(TOPX(3),26.6,0,7.6,6,['REC'],()=>{const now=performance.now();if(now-recAt>700){recAt=now;toggleRecording();}},{rec:true}); // the pause stops one shaky tap from starting and stopping
 let liveAt=0;
-makeKey(19.4,26.6,0,9.1,6,['LIVE'],()=>{const now=performance.now();if(now-liveAt>700){liveAt=now;LIVE.on||LIVE.starting?liveStop():liveStart();}},{live:true}); // stream what the camera sees
+makeKey(TOPX(4),26.6,0,7.6,6,['LIVE'],()=>{const now=performance.now();if(now-liveAt>700){liveAt=now;LIVE.on||LIVE.starting?liveStop():liveStart();}},{live:true}); // stream what the camera sees
+let micAt=0;
+makeKey(TOPX(5),26.6,0,7.6,6,['MIC'],()=>{const now=performance.now();if(now-micAt<500)return;micAt=now;
+  if(MICNO){MICNO=false;MIC=null;ensureAudio();micStart();}else micMute(!MICMUTE);},{mic:true}); // mute your microphone (with no mic, it asks again)
 [['FOV','fov',5,40,110,-17.6],['SMOOTH','smooth',1,0,3,-3.4],['DIST','dist',.5,1,4,10.8]].forEach(([label,key,step,min,max,x])=>{
   [-1,1].forEach((d,i)=>makeKey(x+i*6.8,-4,5.8,6.4,6.4,[label,d<0?'-':'+'],()=>{const c=settings[mode];c[key]=Math.min(max,Math.max(min,c[key]+d*step));say(label+' '+c[key]);},{third:key==='dist'}));
 });
-drawKeys();
+drawKeys();window.micKeys=drawKeys; // the MIC key changes when the microphone turns up or is refused
 document.fonts.load('36px PixelGame').then(drawKeys); // redraw once the font is ready
 function poke(h){
   const at=shell.worldToLocal(fingerTip(h).clone());
@@ -3090,7 +3149,7 @@ function film(now,dt){
   const body=full&&avatar&&avatar.mesh,hidden=body&&body.ghost.material; // show the whole ape: dress up the full-body shadow copy
   if(body){body.ghost.material=body.material;body.visible=false;}
   R.xr.enabled=false;R.shadowMap.autoUpdate=false;
-  {const fv=fadeMesh.visible,vv=VEINS.visible;fadeMesh.visible=VEINS.visible=false;R.setRenderTarget(shot);R.render(scene,lens);fadeMesh.visible=fv;VEINS.visible=vv;}
+  {const fv=fadeMesh.visible,vv=VEINS.visible,wv=!!WATER.veil&&WATER.veil.visible;fadeMesh.visible=VEINS.visible=false;if(WATER.veil)WATER.veil.visible=false;R.setRenderTarget(shot);R.render(scene,lens);fadeMesh.visible=fv;VEINS.visible=vv;if(WATER.veil)WATER.veil.visible=wv;} // the blue underwater tint is only for your own eyes
   if(filming()&&!pending&&now>=nextGrab){nextGrab=Math.max(nextGrab+1000/30,now);grab();}
   R.setRenderTarget(target);R.xr.enabled=xr;R.shadowMap.autoUpdate=shadows;
   tablet.visible=shown;recDot.visible=dot;
@@ -3122,7 +3181,11 @@ async function netJoin(){
   NET.lobby.onMembers=list=>netMembers(list);NET.lobby.onSig=d=>netSig(d);
   netMembers(NET.lobby.members());drawBoard();
 }
-function netLeave(){if(!NET.on)return;for(const id of[...NET.peers.keys()])netDrop(id);NET.lobby&&NET.lobby.close();Object.assign(NET,{on:false,lobby:null,members:[],host:false,got:false,status:''});drawBoard();}
+function netLeave(quick){if(!NET.on)return;for(const id of[...NET.peers.keys()])netDrop(id);NET.lobby&&NET.lobby.close();Object.assign(NET,{on:false,lobby:null,members:[],host:false,got:false,status:''});netSoloBack(quick);drawBoard();}
+function netSoloBack(quick){ // you got someone else's world when you joined: leaving puts your own build back
+  try{const b=localStorage.getItem('creape-solo-backup');if(b===null)return;localStorage.removeItem('creape-solo-backup');
+    if(quick){localStorage.setItem('apetag-build',b);return;}
+    clearBuild();loadData(b);BTYPES.forEach((_,t)=>drawType(t));saveBuild();}catch(e){}}
 function netMembers(list){
   const seen=new Set(),all=list.filter(m=>m&&m.id&&!seen.has(m.id)&&seen.add(m.id)).sort((a,b)=>a.t-b.t||(a.id<b.id?-1:1));
   const room=all.slice(0,NET.MAX); // the first 5 to arrive play together
@@ -3260,7 +3323,7 @@ function netUpdate(dt){
   }
 }
 // leaving the page: say goodbye
-addEventListener('pagehide',()=>netLeave());
+addEventListener('pagehide',()=>netLeave(true));
 /* ===== PHONES (and computers without a headset): a joystick, a jump button, and a camera behind your ape.
    The ape moves like a real one: knuckles plant on the ground and stay put while the body swings over them,
    one hand after the other when walking, both together when running; it crouches before a jump, reaches out in
@@ -3671,7 +3734,7 @@ R.setAnimationLoop(t=>{
     pcUpdate(dt,false);mobWireChip();if(MOBILE.wireFrom&&!MWIRE.visible){const a=MOBILE.wireFrom.m.getWorldPosition(V());MOBILE.wireFrom.m.scale.setScalar(1.3+.2*Math.sin(performance.now()*.006));}
     mobileCam(dt);}
   sunFollow(R.xr.isPresenting||MOBILE.on?head():cam.getWorldPosition(V()));aoUpdate(performance.now());
-  if(MOBILE.on){const fv=fadeMesh.visible;fadeMesh.visible=false;R.render(scene,MCAM);fadeMesh.visible=fv;}
+  if(MOBILE.on){const fv=fadeMesh.visible,wv=!!WATER.veil&&WATER.veil.visible;fadeMesh.visible=false;if(WATER.veil)WATER.veil.visible=false;R.render(scene,MCAM);fadeMesh.visible=fv;if(WATER.veil)WATER.veil.visible=wv;}
   else R.render(scene,cam);
 });
 hands.forEach(h=>{h.c.addEventListener('connected',e=>h.src=e.data);h.c.addEventListener('disconnected',()=>h.src=null);});
@@ -4358,7 +4421,7 @@ function npcByKey(k){for(const[c,g]of PARTS)if(g.npc&&g.npc.key===k)return g.npc
 function npcSend(N,e,data){if(NET.on&&N&&N.key)netAll(Object.assign({},data,{t:'npcev',k:N.key,e}));}
 function npcNetUpdate(dt){ // host: where every NPC is, ten times a second
   if(!NET.on||!NET.host||!NET.peers.size||(NPCPULL.sendT+=dt)<.1)return;NPCPULL.sendT=0;const l=[];
-  for(const[c,g]of PARTS){const N=g.npc;if(!N||N.dead||N.rag)continue;l.push([N.key,+N.pos.x.toFixed(3),+N.pos.y.toFixed(3),+N.pos.z.toFixed(3),+N.h.toFixed(3),N.clip,+N.ct.toFixed(2),+(N.spd||0).toFixed(2)]);}
+  for(const[c,g]of PARTS){const N=g.npc;if(!N||N.statue||N.dead||N.rag)continue;l.push([N.key,+N.pos.x.toFixed(3),+N.pos.y.toFixed(3),+N.pos.z.toFixed(3),+N.h.toFixed(3),N.clip,+N.ct.toFixed(2),+(N.spd||0).toFixed(2)]);}
   if(l.length)netAll({t:'npcs',l});}
 function netNpcs(P,m){if(NET.host)return;for(const[k,x,y,z,h,clip,ct,spd]of m.l||[]){const N=npcByKey(k);if(N)N.net={p:V(x,y,z),h,clip,ct,spd,at:performance.now()};}}
 function npcFollow(N,dt,aim){ // not the host: glide to where the host says it is
@@ -4427,7 +4490,7 @@ function npcPullPose(N,dt){
 }
 function npcNearestArm(p,max){ // the NPC arm (hand, forearm or upper arm) or head closest to a point
   let best=null,bd=max;
-  for(const[c,g]of PARTS){const N=g.npc;if(!N||N.dead||N.rag||!N.ape.root.visible)continue;
+  for(const[c,g]of PARTS){const N=g.npc;if(!N||N.statue||N.dead||N.rag||!N.ape.root.visible)continue;
     if(!N.ripped.includes('H')){const d=wp(N.ape.head).distanceTo(p)-.09;if(d<bd){bd=d;best={N,side:'H'};}}
     for(const side of['L','R']){if(N.ripped.includes(side))continue;const B=npcArmBones(side);
       for(const i of[B.hand,B.fore,B.arm]){const d=wp(N.ape.bones[i]).distanceTo(p);if(d<bd){bd=d;best={N,side};}}}}
@@ -4492,7 +4555,7 @@ function npcHand(h,hp,grip,fresh,dt){
   return false;}
 // phones: touch an NPC's arm and drag to pull it; your ape reaches out and pulls
 function mobNpcAt(x,y){let best=null,bd=46;
-  for(const[c,g]of PARTS){const N=g.npc;if(!N||N.dead||N.rag||!N.ape.root.visible)continue;if(head().distanceTo(N.pos)>6)continue;
+  for(const[c,g]of PARTS){const N=g.npc;if(!N||N.statue||N.dead||N.rag||!N.ape.root.visible)continue;if(head().distanceTo(N.pos)>6)continue;
     if(!N.ripped.includes('H')){const w=wp(N.ape.head),q=w.clone().project(MCAM);if(q.z<=1){const d=Math.hypot((q.x+1)/2*innerWidth-x,(1-q.y)/2*innerHeight-y);if(d<bd){bd=d;best={N,side:'H',w,depth:w.distanceTo(MCAM.position)};}}}
     for(const side of['L','R']){if(N.ripped.includes(side))continue;const B=npcArmBones(side);
       for(const i of[B.hand,B.fore]){const w=wp(N.ape.bones[i]),q=w.clone().project(MCAM);if(q.z>1)continue;const d=Math.hypot((q.x+1)/2*innerWidth-x,(1-q.y)/2*innerHeight-y);
