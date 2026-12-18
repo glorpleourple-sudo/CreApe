@@ -1996,14 +1996,14 @@ function partsUpdate(dt){
       g.show((v/10).toFixed(1)+'s',q.length>0);
     }else if(nameOf(c)==='SPEAKER'){
       const on=!!c._src;g.cone.position.z=.48+(on?Math.sin(performance.now()*.05)*.006:0);g.led.material.color.setHex(on?0x5dff8a:c.sound?0x1c3a22:0x3a1c1c);
-      if(!wiring()&&!PLAY.on&&SPK.c!==c&&!KB.c)for(const h of hands){if(!h.g.visible||h.held||h===MENU.owner||trigOf(h))continue;
+      if(!wiring()&&!PLAY.on&&SPK.c!==c&&!KB.c&&!MOBILE.on)for(const h of hands){if(!h.g.visible||h.held||h===MENU.owner||trigOf(h))continue;
         const t=g.worldToLocal(fingerTip(h)),inside=Math.abs(t.x)<.5&&Math.abs(t.y)<.5&&Math.abs(t.z-.5)<.14,key='in'+h.side;
         if(inside&&!g[key]&&performance.now()-SPK.closedAt>500)spkOpen(c,h);g[key]=inside;}
     }else if(nameOf(c)==='SIGN'){
       if(g.txt!==(c.text||''))g.setText(c.text||'');
       const w=!!c.wall;if(g.w!==w){g.w=w;g.faces[0].position.set(0,w?0:.2,w?-.418:.042);g.faces[1].visible=!w;}
       const by=w?0:.2,bz=w?-.46:0;
-      if(!wiring()&&!PLAY.on&&KB.c!==c)for(const h of hands){if(!h.g.visible||h.held||h===MENU.owner||trigOf(h))continue;
+      if(!wiring()&&!PLAY.on&&KB.c!==c&&!MOBILE.on)for(const h of hands){if(!h.g.visible||h.held||h===MENU.owner||trigOf(h))continue;
         const t=g.worldToLocal(fingerTip(h)),inside=Math.abs(t.x)<.5&&Math.abs(t.y-by)<.3&&Math.abs(t.z-bz)<.14,key='in'+h.side;
         if(inside&&!g[key]&&performance.now()-KB.closedAt>500)kbOpen(c,h);g[key]=inside;}
     }else if(isGate(nameOf(c))){ // poke the arrows to change the number; the gate switches its wires on while its test holds
@@ -2826,7 +2826,7 @@ async function netSig(d){
   else if(d.kind==='ice'&&P){if(P.pc.remoteDescription)P.pc.addIceCandidate(d.c).catch(()=>{});else P.pending.push(d.c);}
 }
 function netDrop(id){const P=NET.peers.get(id);if(!P)return;NET.peers.delete(id);try{P.pc.close();}catch(e){}
-  if(P.ape){scene.remove(P.ape.root);scene.remove(P.ape.tag);P.ape=null;}if(P.audio){try{P.audio.el.srcObject=null;P.audio.src.disconnect();P.audio.pan.disconnect();}catch(e){}}drawBoard();}
+  if(P.ape){scene.remove(P.ape.root);scene.remove(P.ape.tag);P.ape=null;}if(P.audio){try{P.audio.el.srcObject=null;P.audio.el.remove();P.audio.src&&P.audio.src.disconnect();P.audio.pan.disconnect&&P.audio.pan.disconnect();}catch(e){}}drawBoard();}
 function netChan(P,ch){
   ch.binaryType='arraybuffer';P[ch.label]=ch;
   ch.onopen=()=>{if(ch.label==='r'){netSend(P,{t:'hi',name:CFG.name,rgb:CFG.rgb});
@@ -2866,7 +2866,9 @@ function netMic(m){if(!NET)return;for(const P of NET.peers.values())if(P.voice)P
 // --- voices come out of each ape's head
 function netVoice(P,stream){
   if(!AC||!MIX)return;
-  const el=new Audio();el.srcObject=stream;el.muted=true;el.play().catch(()=>{}); // (the browser only lets the sound flow once it's attached to something)
+  const el=new Audio();el.srcObject=stream;el.autoplay=true;el.setAttribute('playsinline','');
+  if(/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)){el.muted=false;el.volume=1;document.body.appendChild(el);el.play().catch(()=>{});P.audio={el,src:null,pan:{positionX:null,setPosition(){}}};return;} // iPhone/iPad: play the voice directly (Safari goes quiet the other way)
+  el.muted=true;el.play().catch(()=>{}); // (the browser only lets the sound flow once it's attached to something)
   const src=AC.createMediaStreamSource(stream),pan=AC.createPanner(),g=AC.createGain();
   pan.panningModel='HRTF';pan.distanceModel='inverse';pan.refDistance=1.2;pan.rolloffFactor=1.2;g.gain.value=1.4;
   src.connect(g).connect(pan).connect(MIX);P.audio={el,src,pan};} // through MIX: muffled under water, and in recordings
@@ -2975,6 +2977,36 @@ const TOUCHH={g:new T.Object3D(),drag:null,src:null}; // stands in for "the hand
 function mobDragTo(ray){ // the point along the handle's line that's closest to where your finger points
   const D=TOUCHH.drag,a=D.axisDir,w0=ray.origin.clone().sub(D.p0),b=a.dot(ray.direction),dd=a.dot(w0),e=ray.direction.dot(w0),den=1-b*b;
   const t=den<1e-4?0:(dd-b*e)/den;return D.p0.clone().addScaledVector(a,t);}
+// tapping things in the world on a phone: your ape reaches out (arms stretch if it's far) and presses it with a finger,
+// so buttons, gate arrows, note knobs, delay torches and display resets all work just like in VR. Levers: drag them.
+const TOUCHL={lever:null,stick:null,src:null,g:new T.Object3D(),side:'right'}; // stands in for "the hand on the lever"
+function mobPartHit(ray){ // the nearest machine part under your finger (its real shape), or the plain block
+  RC.ray.copy(ray);const groups=[...PARTS.entries()].filter(([c,g])=>g.position.distanceTo(ray.origin)<12);
+  const hit=RC.intersectObjects(groups.map(e=>e[1]),true).find(h=>h.object.visible&&!h.object.isLine&&!h.object.isSprite);
+  const wh=mobWorldHit(ray);
+  if(hit&&(!wh||hit.distance<=wh.distance+.02)){let o=hit.object;while(o&&!groups.some(e=>e[1]===o))o=o.parent;const e=groups.find(e=>e[1]===o);
+    const n=hit.face?hit.face.normal.clone().transformDirection(hit.object.matrixWorld):ray.direction.clone().negate();if(n.dot(ray.direction)>0)n.negate();
+    return{c:e[0],g:e[1],point:hit.point.clone(),normal:n,obj:hit.object};}
+  if(wh){const q=wh.point.clone().addScaledVector(wh.normal,-.01),c=BUILD.cells.get(cellKey(Math.floor(q.x/BLOCK),Math.floor(q.y/BLOCK),Math.floor(q.z/BLOCK)));return{c,g:c&&PARTS.get(c),point:wh.point.clone(),normal:wh.normal.clone()};}
+  return null;}
+function mobReach(hit,mode){ // start a reach with the hand on that side
+  const M=MOBILE,e=head(),RR=V(Math.cos(M.face),0,-Math.sin(M.face)),side=hit.point.clone().sub(e).dot(RR)>=0?1:0;
+  if(hit.point.distanceTo(e)>5)return false; // too far away to reach
+  M.reach={hand:side,p:hit.point.clone(),n:hit.normal.clone().normalize(),t:0,mode,c:hit.c};return true;}
+function mobTapWorld(x,y){
+  const hit=mobPartHit(mobRay(x,y));if(!hit||!hit.c)return false;const name=nameOf(hit.c);
+  if(name==='SIGN'){mobReach(hit,'poke');const t=prompt('Write on the sign',hit.c.text||'');if(t!==null){hit.c.text=t.slice(0,80);saveBuild();}return true;} // the phone's own keyboard
+  if(name==='SPEAKER'){mobReach(hit,'poke');if(hit.c._src)spkStop(hit.c);else spkPlay(hit.c);return true;}
+  if(name==='LEVER'){mobLeverFlip(hit);return true;}
+  if(hit.g){return mobReach(hit,'poke');} // any other machine block: press it with a finger
+  return false;}
+function mobLeverPlane(c,g){const q=wq(g);return nameOf(c)==='DELAY'?new T.Plane().setFromNormalAndCoplanarPoint(V(0,1,0).applyQuaternion(q),knobAt(g)):new T.Plane().setFromNormalAndCoplanarPoint(V(1,0,0).applyQuaternion(q),g.arm.getWorldPosition(V()));}
+function mobLeverStart(hit){const c=hit.c,g=PARTS.get(c);if(!g)return false;TOUCHL.lever=c;TOUCHL.stick=null;MOBILE.reach={hand:1,p:knobAt(g),n:V(0,1,0),t:0,mode:'lever',c};playClip('grab');navigator.vibrate?.(15);return true;}
+function mobLeverMove(ray){const c=TOUCHL.lever,g=c&&PARTS.get(c);if(!g)return;const hp=ray.intersectPlane(mobLeverPlane(c,g),V());if(hp){leverUpdate(TOUCHL,hp,true);if(MOBILE.reach)MOBILE.reach.p.copy(knobAt(g));}}
+function mobLeverEnd(){if(TOUCHL.lever){leverUpdate(TOUCHL,V(),false);TOUCHL.lever=null;}if(MOBILE.reach&&MOBILE.reach.mode==='lever')MOBILE.reach.mode='done';}
+function mobLeverFlip(hit){ // a quick tap on a lever: throw it the other way
+  const c=hit.c,g=PARTS.get(c);if(!g)return;mobLeverStart(hit);const piv=g.arm.getWorldPosition(V()),q=wq(g),side=c.on?-1:1;
+  const hp=piv.clone().add(V(0,.3,.35*side).applyQuaternion(q));leverUpdate(TOUCHL,hp,true);setTimeout(()=>mobLeverEnd(),250);}
 // poking the panel with a pretend fingertip (for the colour and settings pages)
 let POKE=null;
 function mobPanelTap(x,y){
@@ -2992,7 +3024,7 @@ function startMobile(){
   if(mobUA){try{const d=document.documentElement,fs=d.requestFullscreen||d.webkitRequestFullscreen;const r=fs&&fs.call(d);if(r&&r.then)r.then(()=>screen.orientation?.lock?.('landscape')?.catch?.(()=>{})).catch(()=>{});}catch(e){}}
   document.documentElement.style.cursor='';document.body.style.overscrollBehavior='none';document.body.style.webkitUserSelect='none';document.body.style.webkitTouchCallout='none';
   rig.position.copy(SPAWN);rig.rotation.set(0,0,0);vel.set(0,0,0);cam.rotation.order='YXZ';cam.position.set(0,MOBILE.H,0);MOBILE.face=0;MOBILE.cy=0;
-  hands.forEach((h,i)=>{h.side=i?'right':'left';h.src={handedness:h.side,gamepad:{buttons:[{value:0},{value:1},{},{},{value:1}],hapticActuators:[]},fake:true};h.last=null;h.g.visible=true;});
+  hands.forEach((h,i)=>{h.side=i?'right':'left';h.src={handedness:h.side,gamepad:{buttons:[{value:0},{value:1},{},{},{value:1}],hapticActuators:[]},fake:true};h.last=null;h.g.visible=true;h.m.visible=false;}); // (the little VR hand markers stay hidden)
   if(avatar&&avatar.mesh){avatar.mesh.ghost.material=avatar.mesh.material;avatar.mesh.visible=false;} // you see your whole ape
   mobUI();netJoin();
 }
@@ -3005,17 +3037,22 @@ function mobUI(){
   #mjump.down{transform:scale(.92);background:#ffe08a}
   #mnet{position:absolute;left:max(14px,env(safe-area-inset-left));top:max(12px,env(safe-area-inset-top));color:#eef6ee;font-size:16px;text-shadow:0 2px 4px rgba(0,0,0,.6)}
   #mfade{position:absolute;inset:0;background:#000;opacity:0}
+  #mmic{position:absolute;right:max(30px,env(safe-area-inset-right));bottom:204px;min-width:88px;height:40px;border-radius:20px;background:rgba(16,38,28,.78);color:#bfe8c8;border:2px solid #bfe8c8;font:inherit;font-size:14px;pointer-events:auto;touch-action:none;padding:0 12px}
+  #mmic.off{color:#ff8a80;border-color:#ff8a80}
   #mpanel{position:absolute;right:max(30px,env(safe-area-inset-right));bottom:146px;min-width:88px;height:46px;border-radius:23px;background:rgba(16,38,28,.78);color:#ffc83d;border:3px solid #ffc83d;font:inherit;font-size:17px;pointer-events:auto;touch-action:none;padding:0 14px}
   #mhold,#msel{position:absolute;left:50%;top:max(12px,env(safe-area-inset-top));transform:translateX(-50%);display:none;align-items:center;gap:10px;background:rgba(16,38,28,.82);border:2px solid #ffc83d;border-radius:20px;padding:6px 8px 6px 16px;color:#fff;font-size:15px;pointer-events:auto}
   #mhold button,#msel button{font:inherit;font-size:14px;border:0;border-radius:14px;padding:7px 12px 5px;background:#ffc83d;color:#173b2c}
   #msel .del{background:#e0483d;color:#fff}
   #mhint{position:absolute;left:50%;bottom:max(22px,env(safe-area-inset-bottom));transform:translateX(-50%);text-align:center;line-height:1.6;color:rgba(238,246,238,.8);font-size:14px;text-shadow:0 2px 4px rgba(0,0,0,.6);transition:opacity 1s}`;
   document.head.appendChild(css);
-  const ui=document.createElement('div');ui.id='mui';ui.innerHTML='<div id="mfade"></div><div id="mjoy"><div id="mknob"></div></div><button id="mjump" aria-label="Jump">JUMP</button><button id="mpanel">BLOCKS</button><div id="mhold"><span></span><button>STOP</button></div><div id="msel"><span>SELECTED</span><button class="del">DELETE</button><button class="ok">DONE</button></div><div id="mnet"></div><div id="mhint">'+(mobUA?'LEFT THUMB: MOVE · DRAG: LOOK':'WASD: MOVE · SPACE: JUMP · DRAG: LOOK')+(isIPhone&&!navigator.standalone?'<br>FOR FULL SCREEN: SHARE → ADD TO HOME SCREEN':'')+'</div>';document.body.appendChild(ui);
+  const ui=document.createElement('div');ui.id='mui';ui.innerHTML='<div id="mfade"></div><div id="mjoy"><div id="mknob"></div></div><button id="mjump" aria-label="Jump">JUMP</button><button id="mpanel">BLOCKS</button><button id="mmic">MIC ON</button><div id="mhold"><span></span><button>STOP</button></div><div id="msel"><span>SELECTED</span><button class="del">DELETE</button><button class="ok">DONE</button></div><div id="mnet"></div><div id="mhint">'+(mobUA?'LEFT THUMB: MOVE · DRAG: LOOK · PINCH: ZOOM':'WASD: MOVE · SPACE: JUMP · DRAG: LOOK · WHEEL: ZOOM')+(isIPhone&&!navigator.standalone?'<br>FOR FULL SCREEN: SHARE → ADD TO HOME SCREEN':'')+'</div>';document.body.appendChild(ui);
   setTimeout(()=>{const h=document.getElementById('mhint');if(h)h.style.opacity=0;},isIPhone?9000:6000);
   const cv=R.domElement;cv.style.touchAction='none';
   const joy=document.getElementById('mjoy'),knob=document.getElementById('mknob'),jump=document.getElementById('mjump');
   if(!mobUA)jump.style.display='none';
+  const mic=document.getElementById('mmic');mic.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();ensureAudio();micStart();
+    if(!MICSTREAM){mic.textContent='MIC…';setTimeout(()=>{mic.textContent=MICSTREAM?'MIC ON':'NO MIC';},1500);return;}
+    const tr=MICSTREAM.getAudioTracks()[0];tr.enabled=!tr.enabled;mic.textContent=tr.enabled?'MIC ON':'MIC OFF';mic.classList.toggle('off',!tr.enabled);}); // mute yourself (others still hear you breathe-free)
   document.getElementById('mpanel').addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();mobPanel(!MOBILE.panel);playClip(MOBILE.panel?'grab':'release');});
   document.querySelector('#mhold button').addEventListener('pointerdown',e=>{e.stopPropagation();mobHold(null);});
   document.querySelector('#msel .ok').addEventListener('pointerdown',e=>{e.stopPropagation();mobSelect(null);});
@@ -3025,11 +3062,13 @@ function mobUI(){
     if(!pt)return null;const l=g.worldToLocal(pt.clone());return Math.abs(l.x)<MENU.W/2+TW+.02&&Math.abs(l.y)<MENU.H/2+.02?{pt,l,n}:null;};
   cv.addEventListener('pointerdown',e=>{
     const x=e.clientX,y=e.clientY;
-    if(e.pointerType!=='mouse'&&jid===null&&x<innerWidth*.45&&y>innerHeight*.3&&!MOBILE.panel){jid=e.pointerId;jx=x;jy=y;joy.style.left=jx+'px';joy.style.top=jy+'px';joy.style.display='block';knob.style.transform='';}
+    const pinching=[...looks.values()].some(o=>o.mode==='look'&&performance.now()-o.t0<250); // two fingers down together: that's a pinch, not the stick
+    if(e.pointerType!=='mouse'&&jid===null&&x<innerWidth*.45&&y>innerHeight*.3&&!MOBILE.panel&&!pinching){jid=e.pointerId;jx=x;jy=y;joy.style.left=jx+'px';joy.style.top=jy+'px';joy.style.display='block';knob.style.transform='';}
     else{const L={x,y,x0:x,y0:y,t0:performance.now(),mode:'look'};
       const ph=panelHit(x,y);
       if(ph){L.mode='panel';L.ly=ph.l.y;}
-      else if(MOBILE.sel){const hd=mobHandleAt(x,y);if(hd){L.mode='handle';const o=MOBILE.sel,cs=cellsOf(o)[0],a=V(0,0,0);a.setComponent(hd.userData.ax,1);
+      else if(!MOBILE.hold){const hit=mobPartHit(mobRay(x,y));if(hit&&hit.c&&(nameOf(hit.c)==='LEVER'||(nameOf(hit.c)==='DELAY'&&hit.g&&hit.g.slide&&(()=>{let o=hit.obj;while(o){if(o===hit.g.slide)return true;o=o.parent;}return false;})()))&&head().distanceTo(hit.point)<5){L.mode='lever';L.hit=hit;}}
+      if(L.mode==='look'&&MOBILE.sel){const hd=mobHandleAt(x,y);if(hd){L.mode='handle';const o=MOBILE.sel,cs=cellsOf(o)[0],a=V(0,0,0);a.setComponent(hd.userData.ax,1);
         TOUCHH.drag={o,ax:hd.userData.ax,sg:hd.userData.sg,p0:hd.position.clone(),n:0,col:cs?.col,nc:cs?.nc,axisDir:a};MOBILE.drag=TOUCHH.drag;playClip('grab');}}
       if(L.mode==='look'&&!MOBILE.panel)L.hold=setTimeout(()=>{if(Math.hypot(L.x-L.x0,L.y-L.y0)<12){const c=mobCellAt(mobRay(L.x,L.y));if(c){mobSelect(c.o);navigator.vibrate?.(30);playClip('grab');L.mode='done';}}},450); // press and hold: select
       looks.set(e.pointerId,L);}
@@ -3039,22 +3078,28 @@ function mobUI(){
     const L=looks.get(e.pointerId);if(!L)return;
     if(L.mode==='panel'){const ph=panelHit(e.clientX,e.clientY);if(ph){const dy=ph.l.y-L.ly;MENU.scroll+=dy;MENU.scrollV=dy*60;L.ly=ph.l.y;}}
     else if(L.mode==='handle'){dragUpdate(TOUCHH,mobDragTo(mobRay(e.clientX,e.clientY)));}
-    else if(L.mode==='look'){const k=mobUA?.006:.005;MOBILE.cy-=(e.clientX-L.x)*k;MOBILE.cp=Math.max(-.35,Math.min(1.25,MOBILE.cp+(e.clientY-L.y)*k));}
+    else if(L.mode==='lever'){if(!L.started&&Math.hypot(e.clientX-L.x0,e.clientY-L.y0)>8){L.started=mobLeverStart(L.hit);}if(L.started)mobLeverMove(mobRay(e.clientX,e.clientY));}
+    else if(L.mode==='look'){const others=[...looks.entries()].filter(([id,o])=>id!==e.pointerId&&o.mode==='look');
+      if(others.length){const O=others[0][1],d0=Math.hypot(L.x-O.x,L.y-O.y),d1=Math.hypot(e.clientX-O.x,e.clientY-O.y);clearTimeout(L.hold);clearTimeout(O.hold);L.pinch=O.pinch=true; // two fingers: pinch to zoom
+        if(d0>10&&d1>10)MOBILE.dist=Math.max(1.2,Math.min(7,MOBILE.dist*d0/d1));
+        const k=(mobUA?.006:.005)*.5;MOBILE.cy-=(e.clientX-L.x)*k;MOBILE.cp=Math.max(-.35,Math.min(1.25,MOBILE.cp+(e.clientY-L.y)*k));} // ...and both fingers moving together turn the view
+      else{const k=mobUA?.006:.005;MOBILE.cy-=(e.clientX-L.x)*k;MOBILE.cp=Math.max(-.35,Math.min(1.25,MOBILE.cp+(e.clientY-L.y)*k));}}
     L.x=e.clientX;L.y=e.clientY;});
   const up=e=>{if(e.pointerId===jid){jid=null;MOBILE.joy.x=MOBILE.joy.y=0;joy.style.display='none';}
     const L=looks.get(e.pointerId);looks.delete(e.pointerId);if(!L)return;clearTimeout(L.hold);
-    const tap=performance.now()-L.t0<350&&Math.hypot(L.x-L.x0,L.y-L.y0)<12;
+    const tap=!L.pinch&&performance.now()-L.t0<350&&Math.hypot(L.x-L.x0,L.y-L.y0)<12;
     if(L.mode==='handle'){TOUCHH.drag=null;MOBILE.drag=null;saveBuild();playClip('release');return;}
+    if(L.mode==='lever'){if(L.started)mobLeverEnd();else if(tap&&nameOf(L.hit.c)==='LEVER')mobLeverFlip(L.hit);else if(tap)mobTapWorld(L.x,L.y);return;}
     if(!tap||e.type==='pointercancel')return;
     if(L.mode==='panel'){mobPanelTap(L.x,L.y);return;}
     if(L.mode==='look'){if(MOBILE.panel){mobPanel(false);return;} // tap outside the panel: close it
-      if(MOBILE.hold)mobPlace(mobRay(L.x,L.y));else if(MOBILE.sel)mobSelect(null);}};
+      if(MOBILE.hold)mobPlace(mobRay(L.x,L.y));else if(!mobTapWorld(L.x,L.y)&&MOBILE.sel)mobSelect(null);}};
   cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
   jump.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();MOBILE.jumpHeld=true;MOBILE.jumpQ=.2;jump.classList.add('down');});
   const jup=e=>{MOBILE.jumpHeld=false;jump.classList.remove('down');};jump.addEventListener('pointerup',jup);jump.addEventListener('pointercancel',jup);jump.addEventListener('pointerleave',jup);
   addEventListener('keydown',e=>{MOBILE.keys[e.code]=true;if(e.code==='Space'){MOBILE.jumpHeld=true;if(!e.repeat)MOBILE.jumpQ=.2;e.preventDefault();}});
   addEventListener('keyup',e=>{MOBILE.keys[e.code]=false;if(e.code==='Space')MOBILE.jumpHeld=false;});
-  addEventListener('wheel',e=>{MOBILE.dist=Math.max(1.4,Math.min(6,MOBILE.dist*(1+e.deltaY*.001)));},{passive:true});
+  addEventListener('wheel',e=>{MOBILE.dist=Math.max(1.2,Math.min(7,MOBILE.dist*(1+e.deltaY*.001)));},{passive:true});
 }
 // ---- the ape's movement and its hands
 const sm=x=>{x=Math.max(0,Math.min(1,x));return x*x*(3-2*x);};
@@ -3115,10 +3160,26 @@ function mobileUpdate(dt){
   const runG=hs>2.7; // fast: both hands together (a bound), slower: one after the other
   M.dipV+=(-M.dip*90-M.dipV*13)*dt;M.dip+=M.dipV*dt;
   const bob=M.walk*(runG?.05:.03)*Math.sin(M.phase*Math.PI*2)**2;
-  cam.position.set(0,M.H-bob-Math.max(0,M.dip)-(M.crouch>0?.09:0)+(wet?0:0),0);
+  // ---- idle: breathing, shifting weight, glancing around, and now and then a gesture (chest beat, scratch, look at a hand, knuckle drum)
+  const still=M.ground&&!wet&&!M.climb&&!M.panel&&!M.reach&&hs<.15&&M.crouch<=0;
+  M.idleT=still?(M.idleT||0)+dt:0;M.clock=(M.clock||0)+dt;
+  const idleK=Math.min(1,(M.idleT||0)/.6); // eases in after you stop
+  const breath=Math.sin(M.clock*Math.PI*2/3.4),shift=Math.sin(M.clock*Math.PI*2/7.3);
+  const L=M.look||(M.look={y:0,p:0,ty:0,tp:0,next:2});
+  { // your ape looks where you look: the head turns toward the camera's view, as far as a neck can (the body keeps facing where it walks)
+    const vd=V(0,0,-1).applyQuaternion(MCAM.quaternion),camYaw=Math.atan2(-vd.x,-vd.z);let dy=camYaw-M.face;dy=Math.atan2(Math.sin(dy),Math.cos(dy));
+    L.ty=Math.max(-1,Math.min(1,dy));L.tp=Math.max(-.7,Math.min(.55,Math.asin(Math.max(-1,Math.min(1,vd.y)))+.3));}
+  const G=M.gest;if(G&&G.look){L.ty=G.look[0];L.tp=G.look[1];}
+  L.y+=(L.ty-L.y)*(1-Math.exp(-9*dt));L.p+=(L.tp-L.p)*(1-Math.exp(-9*dt));
+  if(still&&!M.gest&&M.idleT>4){M.gestNext=(M.gestNext??(3+Math.random()*4))-dt;
+    if(M.gestNext<=0){const kinds=['scratch','hand','drum'],k=kinds[Math.floor(Math.random()*kinds.length)];
+      M.gest={kind:k,t:0,dur:{beat:1.9,scratch:2.2,hand:2.4,drum:1.5}[k],hand:Math.random()<.5?0:1};M.gestNext=7+Math.random()*7;}}
+  if(M.gest){M.gest.t+=dt;if(M.gest.t>=M.gest.dur||!still){M.gest=null;M.hands.forEach(H=>{H.plant=null;H.swing=null;});}} // moving cancels it
+  const chest=M.gest&&M.gest.kind==='beat'?Math.min(1,M.gest.t*4,(M.gest.dur-M.gest.t)*4):0; // rears up a little to beat its chest
+  cam.position.set(0,M.H-bob-Math.max(0,M.dip)-(M.crouch>0?.09:0)+idleK*(.012*breath)+chest*.12,0);
   const pitch=M.climb?.25:wet?-.05:-.32+M.walk*.12+(M.ground?0:Math.max(-.3,Math.min(.3,vel.y*.05)));
   const roll=runG?0:M.walk*.05*Math.sin(M.phase*Math.PI*2);
-  cam.rotation.set(pitch,M.face,roll);rig.updateMatrixWorld(true);
+  cam.rotation.set(pitch+(M.climb||wet?0:L.p)+idleK*.02*breath,M.face+(M.climb?0:L.y),roll+idleK*.035*shift);rig.updateMatrixWorld(true);
   // ---- the hands
   const eye2=head(),stride=.34+.26*Math.min(1,hs/3.6);
   const shoulder=s=>eye2.clone().addScaledVector(FF,-.32).add(V(0,-.17,0)).addScaledVector(RR,s*.17);
@@ -3128,6 +3189,37 @@ function mobileUpdate(dt){
   const lead=V(vel.x,0,vel.z);
   hands.forEach((h,i)=>{
     const s=i?1:-1,H=M.hands[i],bt=h.src.gamepad.buttons;let T;
+    if(M.gest&&(M.gest.kind==='beat'||M.gest.hand===i)){ // an idle gesture
+      const G=M.gest,t=G.t,inK=sm(Math.min(t/.3,(G.dur-t)/.3)),sh=shoulder(s);let goal,q=null,curl=1;
+      const chestP=eye2.clone().add(V(0,-.24,0)).addScaledVector(FF,-.03).addScaledVector(RR,s*.09);
+      if(G.kind==='beat'){const beat=Math.max(0,Math.sin((t*7+(i?Math.PI:0)))); // left, right, left, right on the chest
+        goal=chestP.clone().addScaledVector(FF,.03+.15*(1-beat));curl=.15; // flat hands slapping the chest
+        if(beat>.97&&!H.thumped){H.thumped=true;thud(.6,null);navigator.vibrate?.(8);}else if(beat<.5)H.thumped=false;}
+      else if(G.kind==='scratch'){goal=eye2.clone().add(V(0,.06,0)).addScaledVector(RR,s*.13).addScaledVector(FF,-.1).addScaledVector(V(0,1,0),.02*Math.sin(t*26));curl=.7;G.look=[-s*.25,.1];}
+      else if(G.kind==='hand'){const w=Math.sin(t*2.2);goal=eye2.clone().addScaledVector(FF,.32).add(V(0,-.14,0)).addScaledVector(RR,s*.04);curl=.25;G.look=[s*.15,-.3];
+        const fDir=FF.clone().add(V(0,.3,0)).normalize(),palm=V(0,1,0).applyAxisAngle(fDir,w*1.1); // turning the hand over, having a good look
+        q=basis(fDir,palm.clone().cross(fDir).multiplyScalar(s)).multiply(basis(V(0,-1,0),V(0,0,-1)).invert());}
+      else{const base=H.plant||homeXZ(s).setY(eye2.y-M.H+.085);goal=base.clone().add(V(0,.07*Math.max(0,Math.sin(t*12)),0));} // drumming the knuckles
+      const rest=(H.plant||homeXZ(s).setY(eye2.y-M.H+.085)).clone();T=rest.lerp(goal,inK);
+      H.T=H.T?H.T.lerp(T,1-Math.exp(-22*dt)):T.clone();h.liveT=H.T.clone();h.liveQ=q&&inK>.5?q:fist(s);
+      bt[0].value=bt[1].value=1+(curl-1)*inK;bt[4].value=1+(curl-1)*inK;
+      h.g.position.copy(rig.worldToLocal(H.T.clone()));h.g.updateMatrix();h.g.updateMatrixWorld(true);return;
+    }
+    if(M.reach&&M.reach.hand===i){ // reaching out to press something, or holding a lever
+      const Rc=M.reach;Rc.t+=dt;const sh=shoulder(s);let goal,point=true;
+      if(Rc.mode==='lever'){goal=Rc.p.clone();point=false;}
+      else if(Rc.mode==='done'){goal=null;}
+      else{const k=Rc.t;goal=Rc.p.clone().addScaledVector(Rc.n,k<.28?.06:k<.46?-.035:.08);if(k>.62)Rc.mode='done';} // reach, press in, lift off
+      if(Rc.mode==='done'&&(Rc.t>.62||!goal)){Rc.back=(Rc.back||0)+dt;if(Rc.back>.25){M.reach=null;H.plant=null;H.swing=null;}}
+      if(goal){
+        const tipOff=H.tipOff||V(0,0,0);T=goal.clone().sub(point?tipOff:V(0,0,0)); // aim the fingertip (not the wrist) at the spot
+        H.T=H.T?H.T.lerp(T,1-Math.exp(-14*dt)):T.clone();
+        const fDir=goal.clone().sub(sh).normalize(),palm=Math.abs(fDir.y)>.9?FF.clone():V(0,-1,0);
+        h.liveT=H.T.clone();h.liveQ=basis(fDir,palm.clone().cross(fDir).multiplyScalar(s)).multiply(basis(V(0,-1,0),V(0,0,-1)).invert());
+        bt[0].value=point?0:1;bt[1].value=1;bt[4].value=point?.8:1; // pointing finger, or a fist round the knob
+        {let d=Math.atan2(-(goal.x-eye2.x),-(goal.z-eye2.z))-M.face;d=Math.atan2(Math.sin(d),Math.cos(d));if(Math.abs(d)>.6)M.face+=d*(1-Math.exp(-6*dt));} // turn toward it
+        h.g.position.copy(rig.worldToLocal(H.T.clone()));h.g.updateMatrix();h.g.updateMatrixWorld(true);return;}
+    }
     if(M.climb&&M.wallP){ // climbing: grab the wall above, pull, the other hand reaches past it
       const n=M.wallN,onWall=X=>X.addScaledVector(n,-X.clone().sub(M.wallP).dot(n)).addScaledVector(n,.09),sh=shoulder(s),along=V(-n.z,0,n.x);
       const reachTo=()=>onWall(sh.clone().add(V(0,.3,0)).addScaledVector(along,s*.17*(along.dot(RR)>0?1:-1)));
@@ -3209,7 +3301,8 @@ R.setAnimationLoop(t=>{
     else{flyToggle();turn(dt);move(dt);tether();pose(dt);mouthUpdate(dt);buildUpdate(dt);waterUpdate(dt);hlSync();TABLET.update(t,dt);windUpdate(dt);netUpdate(dt);if(deathFade>0)deathFade=Math.max(0,deathFade-dt/DEATH.in);}}
   else if(MOBILE.on){
     if(death.state==='dying'){deathUpdate(dt);pose(dt);mouthUpdate(dt);netUpdate(dt);}
-    else{mobileUpdate(dt);pose(dt);mouthUpdate(dt);hands.forEach(h=>h.g.visible=false);partsUpdate(dt);hands.forEach(h=>h.g.visible=true);pokeUpdate(dt);if(MOBILE.panel||MENU.open>0)menuUpdate(dt);mobSelDraw();hlSync();waterUpdate(dt);windUpdate(dt);netUpdate(dt);if(deathFade>0)deathFade=Math.max(0,deathFade-dt/DEATH.in);}
+    else{mobileUpdate(dt);pose(dt);if(MOBILE.reach){const i=MOBILE.reach.hand,h=hands[i],H=MOBILE.hands[i];if(h.liveT&&!POKE)H.tipOff=fingerTip(h).sub(h.liveT);}
+      mouthUpdate(dt);hands.forEach((h,i)=>h.g.visible=!!(MOBILE.reach&&MOBILE.reach.hand===i&&MOBILE.reach.mode==='poke'));partsUpdate(dt);hands.forEach(h=>h.g.visible=true);pokeUpdate(dt);if(MOBILE.panel||MENU.open>0)menuUpdate(dt);mobSelDraw();hlSync();waterUpdate(dt);windUpdate(dt);netUpdate(dt);if(deathFade>0)deathFade=Math.max(0,deathFade-dt/DEATH.in);}
     mobileCam(dt);}
   sunFollow(R.xr.isPresenting||MOBILE.on?head():cam.getWorldPosition(V()));aoUpdate(performance.now());
   if(MOBILE.on){const fv=fadeMesh.visible;fadeMesh.visible=false;R.render(scene,MCAM);fadeMesh.visible=fv;}
