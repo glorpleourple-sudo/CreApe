@@ -196,6 +196,7 @@ const HAPTIC=[0,.5,1,1.6],SNAPS=[30,45,60,90],SPEEDS=[60,90,120,180];
 const CFG=Object.assign({name:'APE',turn:'snap',angle:45,speed:120,haptic:2,rgb:[4,3,3]},(()=>{try{return JSON.parse(localStorage.getItem('apetag-settings'))||{};}catch(e){return{};}})());
 if(!(CFG.haptic>=0&&CFG.haptic<=3))CFG.haptic=2;
 if(!Array.isArray(CFG.rgb)||CFG.rgb.length!==3||!CFG.rgb.every(v=>Number.isInteger(v)&&v>=0&&v<=9))CFG.rgb=[4,3,3];
+if(!CFG.name||CFG.name==='APE'){CFG.name='APE '+(10+Math.floor(Math.random()*90));try{localStorage.setItem('apetag-settings',JSON.stringify(CFG));}catch(e){}} // so players in the lobby can tell each other apart
 if(!SNAPS.includes(CFG.angle))CFG.angle=45;if(!SPEEDS.includes(CFG.speed))CFG.speed=120;if(CFG.turn!=='smooth')CFG.turn='snap';
 let SIZE=1;
 
@@ -562,14 +563,14 @@ function mouthSetup(mesh){
   const live=mk(),tex=new T.CanvasTexture(live);tex.flipY=mat.map.flipY;tex.encoding=mat.map.encoding;tex.wrapS=mat.map.wrapS;tex.wrapT=mat.map.wrapT;tex.anisotropy=4;
   Object.assign(MOUTH,{base,clean,noEyes,live,g:live.getContext('2d'),tex,sx});live.getContext('2d').drawImage(base,0,0);if(mat.emissiveMap===mat.map)mat.emissiveMap=tex;mat.map=tex;mat.needsUpdate=true;
 }
-function mouthDraw(w,h,nose=1,eye=1){
-  const M=MOUTH,g=M.g,sx=M.sx,key=w.toFixed(1)+'x'+h.toFixed(1)+'n'+nose.toFixed(2)+'e'+eye.toFixed(2);if(key===M.drawn)return;M.drawn=key;
+function mouthDraw(w,h,nose=1,eye=1,F=MOUTH){ // F: which face to draw on (yours by default, or another player's)
+  const M=MOUTH,g=F.g,sx=M.sx,key=w.toFixed(1)+'x'+h.toFixed(1)+'n'+nose.toFixed(2)+'e'+eye.toFixed(2);if(!g||key===F.drawn)return;F.drawn=key;
   g.drawImage(h<3?M.base:M.clean,0,0); // closed: the face's own mouth
   if(eye<.98){g.drawImage(M.noEyes,40*sx,60*sx,180*sx,60*sx,40*sx,60*sx,180*sx,60*sx); // blinking: the painted eyes go, and squashed ones are drawn
     for(const ex of[73.8,177.4]){g.beginPath();g.ellipse(ex*sx,(89+3*(1-eye))*sx,8.3*sx,Math.max(1.1,9.2*eye)*sx,0,0,Math.PI*2);g.fillStyle='#050505';g.fill();}}
   if(h>=3){g.save();g.translate(131*sx,209*sx);g.beginPath();g.ellipse(0,0,w/2*sx,h/2*sx,0,0,Math.PI*2);g.fillStyle='#000';g.fill();g.restore();} // plain black
   if(nose>1.005)for(const nx of[117,140]){g.beginPath();g.ellipse(nx*sx,145.5*sx,3.4*nose*sx,2.5*nose*sx,0,0,Math.PI*2);g.fillStyle='#070707';g.fill();} // nostrils flare a touch
-  M.tex.needsUpdate=true;
+  F.tex.needsUpdate=true;
 }
 const MF={buf:null,td:null,env:null};
 function mouthUpdate(dt){
@@ -614,7 +615,7 @@ function mouthUpdate(dt){
   if(M.testEye!=null)M.eye=M.testEye;
   if(M.eye<1)M.at=0; // a blink is quick: don't skip its frames
   const now=performance.now();if(now-M.at<33)return;M.at=now; // redraw at most 30 times a second
-  mouthDraw(Math.round(M.shape.w*2)/2,M.o<.12?0:Math.round(M.shape.h*2)/2,1+Math.round(M.breath*20)/100,Math.round(M.eye*10)/10); // nostrils: at most 20% bigger // half-pixel steps keep the growing smooth
+  M.sent=[Math.round(M.shape.w*2)/2,M.o<.12?0:Math.round(M.shape.h*2)/2,1+Math.round(M.breath*20)/100,Math.round(M.eye*10)/10];mouthDraw(...M.sent); // (other players get the same numbers) // nostrils: at most 20% bigger // half-pixel steps keep the growing smooth
 }
 function hideHead(mesh){
   const g=mesh.geometry,head=mesh.skeleton.bones.findIndex(b=>b.name==='Head'),
@@ -865,7 +866,7 @@ SOUNDS.glass=["SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjYwLjE2LjEwMAAAAAAAAAAAAAAA//uUw
 SOUNDS.slide=[A[5]];
 SOUNDS.grab=["SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjYwLjE2LjEwMAAAAAAAAAAAAAAA//PEwAAAAAAAAAAAAEluZm8AAAAPAAAADwAAGAAAICAgICAgMDAwMDAwMEBAQEBAQFBQUFBQUFBgYGBgYGBgcHBwcHBwgICAgICAgJCQkJCQkJCgoKCgoKCwsLCwsLCwwMDAwMDAwNDQ0NDQ0ODg4ODg4ODw8PDw8PDw////////AAAAAExhdmM2MC4zMQAAAAAAAAAAAAAAACQDYAAAAAAAABgALPqruAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA//PExABQDDFkC1p4ASCPRmPJeOpINwkJihhTJp15s2JrUJrERpEhoDRkgykE0yy6G7PDBhQcDgZcjLIJS/TDhRBzLbjkUEVPqOMr2fDzTGn2dsNM62feKU1DeSoeo24bgOQWBMgZAwFSW8hZlwjkOhD1fOwIYaCGTHOTg6HBjOc00Pc1IXNVtiGOCLIOWNEA5x/rxOEYb4R8TNTApwwzjXBbB6CEKhTj0FwcU+aaHs8icLmq2BDIpPxCx/nYAthG02XwhB0RWNneMCGMjWW8W8saICPixuRyHQ6T51xkPdpw0HBTk7MtuHrMuEnGRdlvOtqIOZb5OKyqfUchpnXHgPNXvAV7nAeRG9D1W2E7OtzbE4oGSJTcBWMkE5ydoWpBNxxqtsQxDFBp+rFZEyxp9D2fCvjtjJU/ydmWuBNyXxkMQyZjZ5EPUc8B5EyHqmxmdnYr3ctlqtFobTGf2d1DCCJMVNDOUR12znaq5wikcSwK6dSNmwWJwYiNFAcJ295m//PExDJfhDKGX5vYAkgsAggHAhfUUBEN7f59OyjjEk01kZNBJy7I8KmEiQEA8P7/ihoakSGYkZlJ+aKMhcGbjAJVBS1mNaWQJngZoiGmFQhCyUDaVAZZYiACYFAwgxcOAMKsvn8bcXbkrA7BkImChNkBn5GIgZHURgCPL8F5lYsM+3bcP1LEsMDAy/aP7pI+EwG3ig5b93U7EU02YGKgEKALWhCDZ/n+HbsvkeNPF1kLUVI4quwUCISC6Bk4mge7A0BtIc1/2lvI0+AneSbXev9CRu3b53Pv9////9KgtYY+BusugMMDBw8aBwIEGGAT2mKBRgAAiIYIGBgpBqhaLLW3dYDSs3ybrFVjwU/sOO3/////////773/7/xtaAAAEkDBABmrBwgQVXWu0UAgKfZh4aHA8QMTAWfMkv/6OCgCg6gsBqUvwh1VgjTSVOkVrCJzfJ7Nna7XAGCSogxk5TTzCIzudIh5q2pGpXibuBpr8WGYSsY8OZj0hGLguAQg//PExCdZlBpxYdzAAI1qCqUAoBlxl9pA32uoclXLpp0bmftdbk2BymQpqMSZA40ZYi11NIHKUBYgvVS5VWHG+L+rCF/o1RvKpUgOjtRZS42Ayddyz4q6L6Mia9Dc0wJQLjuslkL/OsqksdBVW6VxJnL+I/OUyp43AfNdsea1L4tuDXVgqSOm8jOoCZVD0fWLGX2pnCjiXzK4F9ypXCeSWOdxcmSLqlcJib+N89j/P+y1oylyRzN3Ff6Sv5QwFCoequi12ggFpiulgVH0NY5J5aw6XrpgKHX5dJtnJfl0oVli/j3MNlDDnrkMckjSotWjz0xWQONugf2QNKb5hadNA/rkrFawXiV+XJVsU2WwpdALEVkKXLLVy8UCoCkukbVcvFKnVfSWwwuaFBQa0C2yNo0Euqt0usuIty8iP0XQArZL4vsw592ctqyp92+qNtxY0yYzLxbMlXjmJw1hmALMATo6EdNbHjmaE8qbHvUwMDMECVmKoqLqol3U8Ffq0rYR//PExDNdjB5AAObwDAUAq/CExQNpQKkKEQPgduiqzqoopitJhqHoJbRBZgQQZOVrr2sDZqXdRFoYrO0VI6QhArpkLFlNlFnncJ3y9rkSOAVKSyKOLFX9YgWyQeZquZtnYcZkL6I5PWqqul9WOwVEUiVSrCr+clQ1rrOUql7Vn6LuqwvS+sSaWtV3V2vyXmL5PW+SYqwrLZYraWZnX2WGZNBq6W9hmHWUp7F4nneBCUXebNAUPspSJbsgCTqRuU1lLRQYMIC6qGRcZd0EF/ljJhNOeJPYuUj9MLSYNFVpI/KDLGnmxKDPNEWYu42FkqqzJWVNelLSoy/LWlbadYYDCTqa8wksil6xF2oxHmRMxLWtMLlLiR6V0/zhITlxJCrVfxTGEU0y7tdW5OpKprkNP9TOyq0usCjKmjUOxJyoBTFWK/jjSWUwh+rszJJPD0ZvVQA7fySmqCjNpsKjANU8MBYE1ftzWjcNnsIAk00GZTMxpIME9y2ptIa0gPq40+B7//PExC9WXBYlauYefOgev0gE96ncwWtFRF+npBA2Cx8sHVlQZZM8YiJm+7LASZ/064eL/AtQGCkqQFcFlKk6J5SJcjtF1Qk81OLuKSOYWYKARbOvkGSySKE1CCo0fpeladb4nIkBmAA4nQwQG5KuZKQ4SaLBpGmSANo5xbAMRNibEADTJ8CCRz1jL6JqmEk4GGhhki2jeEaeqsXYBOCVK3MFuH0QonKUMUuLepUbc3jgYls/nxbB/HoPpDEcgVhOH4XcTUGyStAmkynCnTuE2KIlpcW+YvxJrJaAplWcxjxR8ne8zERJcF2YJzJuAK8XUMFCVVaxklhT5fifBGjeRQ7jzP1mw8U6sQ4eomqtMhoJ7LCRpCUZLZPHEewpQ7gVQ4i2I89TPS1iqWsnYK8q0cXeYvL3TayqCT1Byo5mgIhn4qTQRiDeel6mVQRoZ0Y0GA4UCoWRG4kjp4IvlByIBYGaDT8QKGIvlth5E1NRtMdWZKtOOiQAkC0ZIdIRDX0w//PExEhSDBYkzN4enJFkmCvBEx73chUPPCWZQmyKUqDrnUqWw1lDmpQsRR9f7C0FppRtZT4kLMwBKj8XA9KFG4Z5bSgQQJwsBc0gslzP4Zg+CSUinpAV9GNNq1WmWaKhX0YczESwlCvMl4WA31KkiaIYlUudSYLqrleea7Xz3kHsbhkNU8ZWODtT2fu47mZLitKdfVB1qVnO9dPzvU72Ovo9zUEOAgGctlnrgwk/LsmVOoEij08v1hsrWlFaTA6GaM/jsKJQxRrCWJowmWkUgXxVH8NxOpFQHQMdE3QmC2Mw604YK2b0jS2GEbRbimIAQgXQXA0DCJyoRqlxOUlyQgXbjvJaMVHGAlpGSWPVwcIUZ34v4IzDxY7MI15YxJI2geJmIDpyj1wwgYKCy+hEyM4DC4M2CU2co1hMxyJYZpCJiJ4AOjozZAWEoKPECRYwGWIVBjytxTcrUDWRERBQ2c1jcDLnTnWymCOqdVPJQdQCMj2FTwUIJghx0IZQFiIG//PExHJWtBYkINYe+GKXBzwOUtkHGEbEpw6KJUCllWyJgFB00CANh0V/JSjAES1KXClimjtui8KugzRwNx/H6frkQ5UnUxHMd6yqnI4zSNBdzKc6S7ExU1qLgv85K2ZJqRJrticGIyzQOdsfKU3IZ3nUhoZiTLGeRch0Eee6mOpOtCHVWGM4D8MRWn2l0OPMl91wYLAJc/GB0cLkoDJTSMLYfqfVp9Sp06Vsl5hRmScuI3DvMQvp5E/NITZCSAvYBYU+ujuVUDbAWZZHcS4ZymLCa4/m5tJYpGx9ZgJkssipJGnFO/YUaqjQOUcioULGLWuyRqadKcmhAUSFko8H1YWWGQCigiKXgXWT+N3SVKZz9UtVIkGNTdhlMRadlXK90vI4r90RaCuW1MojOMOQCXNaWM4BdxyX+j7QGCK3LmT0bukumQnUsRuMOIaIEkT0wogtiDI4k8oEilA7tLnaY4zu9aeu6GETJ0+RnJIGGch/thuFuL0hZulyOVIMpL4B//PExIpQfBooAMYevMitJ+oSVJpREoF4wCrSdCVQxEU6kUunDtbjwcmIYbOQoaJpnGrWI4DJfGoiE8ZMcxlHM/UyCU8clwxaPY6suQphTZxolaP09zUXzqgpQ8W0byEKk/j1LHGK5TZKKaJHmOupPFAhxbTSTJ/l4JGoCrXjBPgx25mM1QryTQ1MjSQhdmPvJcj4QtURGMlpfEWfjedRUv1skj4WeOYKcDPVKfNExTju8iHijYBYDnSZChmpAhZ3UIKfkeg/1gDMGykywAgTBFjQlYV80KUJoEOGpL1sUHmt+y1LRXMagVSaqkiUUZsz+Zf1nzHFJqAIA02Eki3hZMBmDoCNgCQcYKof6UTof5qn6BPAQDRHCGMBJAa6fPQhY6FACMArw5gjAgZBhkh7BsBtFShQQJFoA9hHTqZTSIMScnp4Cur7cYLKXJWMJ5xGZDlwXpaOBDUOgpo5tPS/l4LCeMYk5/pNUqIohYiFEKL2qSXIpC0JMlUnsQ4vR5Gv//PExLtQZB4gANYePNeck8T5FpM82ZZnUqMWk8aytXEQxkcX2cxStOA7mZ2jHpyQku+PxOuZoxUw+P5UqSpkmyzHarI+Y6gRztPqmOpllrZJ1SjzHhm6xKMw045rlWNZpUOhXmqoYCMNtiORhZD7MFDUY+HCLckGyy4mcjpOVRqFQm8kmGdRNZ5vF0kTlTqztDk7qiDaU0y0qNqDQ4eMUazhjlIQLhJgwcUAJKAgImL9CMhLsgIgDBxRx1EbEzC4yLC7GnuiIwBnQG4FwIVLeBjQMIvyHDQYUxEhwCkkVVlsKRpatQCrByWD7F7kky/5cljNxClId9AuCH12oVApTKn7YIpepomc6LzpOq4QRkwi34KenanAiyglXwW8CyFVlhFIr3ZmqYOQsZrzAS7qVzN0m1dsyfvJlr8wKLIXI2FcDckBCzWkQNKw1bKGIoUmX4vbKIQSIg8UhwbqcNw+RSWc2BbhX1Ocx+Il+LoQVUjeDBOYWmcez0vQfpjixuJy//PExOxa3BoQoN4e/B2RCSECOggJWIkSAQ1MHUStv0ylhUQNs4iVg1TgKIk4eARRTCwuxcxIGcUL0fh2DKBYniXxpHkGaqVUUwsZAFM2ErS5q6Y3E2Cb9EjiP9BAqhfhzIUfDmqA6FTGFiMUuuRhuZPRtC2kNMYu5skcLYO05CbIspyuJ/BG8/Mbmy51K8kMODHBw1cGECAFAY9MKJMfVRNRxpoH2PMA0AucKDHYJepcmhCEYq9eoiQLyCxyjTpzqRBnjICzUIMkgqwhkZmEhQYWPMJtC1ENMmBFuJ1zbMi+AqAw0vSrcokvBYFCEeBh1wU2UJLtrLYzAyc6bEAOIyRcyNyjaZCElLJQ5HJJJGVI1H1elsGhF0lcuhAKsCfMKTScRPmFN+8b9xxWpYF27TJpGiAom9SaLmKZMCQKUWkzPlV2FpDvypiW5Yc0lXK2S+KgzUHmV8oU/bSXqXesteqYKtqgTdFgnQnIyydylovexNpjGWiwKqtdhxfzsvou//PExPNb3B4MAN4yLHZq0pf1OwZv2x0tmkVudJ0mkphRVrL/LuspEw5cTVbC88Xjzz34AXMtp+2tMBZ2po1Fr0OsRbVhSijaMFabcYYsPLq7kLDN1Y2u1N+GOxtozK0E7lNvL3EULYwnRKFXK1MkdFUauEt2POg3Smg9kf1HegaWv08DKY0zl5uKPBvjhEoeXDOoTHCjgLRAMK+Q45ueIpGRK6jCwwgUfNUAQRFooAOFWFZKrCIgLnETl4tKEIgrNQ5zBa7c0EKaIYROMtMPADFozGoYGCk+8Aq0tSBALJYco8wwFTKqE7UyG9aGRJMJVNxCIKFJniwBCtLBmKXwhE0RJNCUu1S5liKyhjcF1rBp3rBDghCCYX6mSxJXEkdBkCSoMA4jxtaZ9LHXWOytUK1WQJVO0v5msPJgxJHWJLhS+LjCy3lUzQNXY0m1EYwhxYDKH5hhQZpzJ4FooCWNNu/DTNoCZssK8a6Y+0qLuS7UTZa4LaNdY3NFwlpqoOcs//PExPZeBBoEAN6wAGdFpb+NfflPRRWA4ei8HNlusoSmd5lCNbS5MxxcC+V9xJW2Xqghxb6vlfQzHEhG3Z7Flml7VBUwxgDdKRoajcFN43Jn6fzxK7YCrEWeTtROd5hqpWONsTGYCBRP+hiJJYwAQF+mAo4lqS5KICsS31hYSk8pe2JlypZxqKwjIXhVw0E77vFmoQJAcOTWHKIqc7ECtCxMoUZZBwjKVBOTEWBBB0H0CTUGCL0XUlbCRwZcMjIz9qQVGKFTDZ0rlZSkQ5YBgEAMQELFosOEjpbP8itSMZas1YuOpoMlSCHvF8W7FQzcgEQvElbEm7px9XqgippNVHhAYaXSQSIy7melv0a0ul1t/CUV1BEqFLIFSIjcbUCaIRHYC4tVZzW4CljdpEXmSoVyy1i667aokO0oTeQ9daBUbVVm9a8UCQJr4bK6MNKAMLaivdjkPrticqh5wUAjzxl/m/a8zxXCDD8OUxBkxQKkd9qy7HvV+n04kgDEvJFF//PExPFbrBX8AN5wAQ59nEV1AA6dVOEiwX1fRFdaDB4LXjBzkS+KKaKwLDrtSoeuBIKTqT3W0v1DFf0gb5HlljR1Yl/s8gGSpUs1UOX6qksE5SvHlhCwqVbKYJUNYFAEQXRAbgM5XchwXE/K107lJtlfOA10qaMJYS76+VLF1rfRxXbOSpmUjbLhLTjuiM+o0wgZjZ3MDIrfMeQxQUFTKRdoCcbLiNAMqIhM7BIAaYgCKoTiLPITRChXatywxkqICCEKKCPaliPy7lDmbo8gILcIJSqbmQgSRxL7A4TLqdlLMFJPOWlZSAirKUdb13QuRACXdU1WK4KDq+nGXUlU5a2lnI2loX4cJkaA4GDW5E5A0pqTLVhoBLw0CxS1QieJETrVYyRK6HX6WFgp0VlKVr/Y4xZS1CUoq2jY2S1GHMLT5aKgNZU3GOYu64TYXkfqCVSrFl8odapIookMz9qywsC0rInXcBBa2/0zGHWf2GYYcNNWXvMxGGmQstaIlc/s//PExPVctDn4AOZwBNtOZyjc270OdLGJLAuu4DHm1bZIWINxXKrpSl7IBaozdOkRgS7TqdmApXOMOgZVZq7Y2OOc9i1l2sycZorNntU2UxZ8ttNV9meu+zWNpExB/pG/NqnZy/sOPm8rrKAs+gxnrkPNHmfltWzSWelLsxXFuT5yG3R0VHRX71+9fUxBTUVVAZCLHRdpDiGttprBgZyMmODRk0mRkaeJlrhij3LWQAgUIGHkKQVPLlp4vs1dK0u8FgywIXPUmpa3J33NcYfJuFcGqEhIIQ8Xo4h8m4VwmwkIthjmKP4QkJMFBE7JQh6kRJdhdRTBPy5o1sSxkmkT0qi7p91hyQk0h8i7DTKM5H75QmkK6JEJGSMsCbWXayXISUJMEKEXFwJuahrEtEmE9F1HYW86FGrGNcH+x0mVR0luJCO4ZZd0IadRXydN49UmpGOBDgQ5JZcajMquOUnw7ShOxTtTCcw+RFg+RTSQHOwJEnwnoQoKcSMgiFskNiOU//PExPBY1DmgTN5eOJEQEqTsSa6RJvExGUMsmZ0OdmVDi+jmGSQEoDfUjepiUhnBCQlouhPz8TJvCehCgeofY3DrVjepjdHcNEszcU68pT+J6D6B2iDj4OdcH6T4do2BZyVmIqoM0Z6xNra3MLEwp4vowhFRISYF/Ti7XRujmE5VTEFNRTMuMTAwVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV"];
 SOUNDS.release=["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qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqozyVBqTEFNRTMuMTAwqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq//uSxDsDwFACAA2AACAEAEAAYAAEqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqkxBTUUzLjEwMKqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqv/7ksQ5A8AAAaQAAAAgAAA0gAAABKqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqpMQU1FMy4xMDCqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqr/+5LEOQPAAAGkAAAAIAAANIAAAASqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"];
-let AC=null;const SFX={};let MIX=null,RECAUDIO=null,MIC=null,MUFFLE=null,OUT=null;
+let AC=null;const SFX={};let MIX=null,RECAUDIO=null,MIC=null,MUFFLE=null,OUT=null,MICSTREAM=null;
 function playClip(k){if(!AC||!SFX[k]||!SFX[k].length)return;const src=AC.createBufferSource();src.buffer=SFX[k][0];src.connect(MIX);src.start();}
 const GLASSY=0xbfe8ff; // glass blocks and light bulb (GLOW) blocks
 const SURFACE={[0x9fd4ff]:{n:'stone',rate:1.5,vol:.5},[GLASSY]:{n:'glass',rate:1,vol:.8},[0x4f9a45]:{n:'grass',rate:1,vol:.9},[0x7a5a3a]:{n:'dirt',rate:1,vol:.9},[0x8d959c]:{n:'stone',rate:1,vol:1},
@@ -887,7 +888,7 @@ function ensureAudio(){
 function micStart(){
   if(MIC||MIC===false||!AC||!navigator.mediaDevices?.getUserMedia)return;MIC=false;
   navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:false,autoGainControl:false}}).then(m=>{
-    MIC=AC.createMediaStreamSource(m);if(RECAUDIO)MIC.connect(RECAUDIO);
+    MICSTREAM=m;MIC=AC.createMediaStreamSource(m);if(RECAUDIO)MIC.connect(RECAUDIO);if(window.netMic)netMic(m);
     MOUTH.an=AC.createAnalyser();MOUTH.an.fftSize=2048;MOUTH.an.smoothingTimeConstant=.4;MIC.connect(MOUTH.an);
   }).catch(()=>{MIC=false;});
 }
@@ -1249,13 +1250,15 @@ function removeBlock(c){ // pick one block out of an object: the rest of it turn
       const q=BUILD.cells.get(cellKey(x,y,z));if(q&&q.o===o)q.o={t:q.t,x0:q.x,y0:q.y,z0:q.z,x1:q.x,y1:q.y,z1:q.z};}}
   drawType(c.t);saveBuild();
 }
-function saveBuild(){try{localStorage.setItem('apetag-build',(()=>{const ids=new Map();return JSON.stringify([...BUILD.cells.values()].map(c=>{let id=ids.get(c.o);if(id===undefined){id=ids.size;ids.set(c.o,id);}return[c.x,c.y,c.z,BTYPES[c.t].name,id,c.col??null,c.nc?1:0,c.out||null,c.face||0,c.val??null,c.text||null,c.wall?1:0,c.sound||null,c.q||null,c.shape||null];}));})());}catch(e){}}
+const newUid=()=>Math.random().toString(36).slice(2,10);
+const cellEntry=c=>{const id=c.o.uid||(c.o.uid=newUid());return[c.x,c.y,c.z,BTYPES[c.t].name,id,c.col??null,c.nc?1:0,c.out||null,c.face||0,c.val??null,c.text||null,c.wall?1:0,c.sound||null,c.q||null,c.shape||null];};
+function saveBuild(){try{localStorage.setItem('apetag-build',JSON.stringify([...BUILD.cells.values()].map(cellEntry)));}catch(e){}if(window.netChanged)netChanged();}
 function loadData(text){try{const a=JSON.parse(text||'[]'),old=['GRASS','DIRT','STONE','PLANKS','LOG','LEAVES','BRICK','GLASS','WHITE','BLACK','RED','ORANGE','YELLOW','GREEN','BLUE','PURPLE'];
   // blocks are saved by name (older saves used a number from the first block list)
   const objs=new Map(); // blocks saved with the same number are one object
   for(const[x,y,z,n,id,col,nc,out,face,val,text,wall,sound,tq,shape]of a){const name=typeof n==='number'?old[n]:n,t=BTYPES.findIndex(b=>b.name===name);if(t<0)continue;
     const c=placeBlock(x,y,z,t,false);if(c&&out)c.out=out;if(c&&(face||c.face!==undefined)){c.face=face||0;if(SHAPES[BTYPES[t].name])setBox(c);}if(c&&val!=null)c.val=val;if(c&&text)c.text=text;if(c&&sound)c.sound=sound;if(c&&tq){c.q=tq;setBox(c);}if(c&&shape&&canStair(name)){c.shape=shape;c.face=face||0;setBox(c);}if(c&&BTYPES[t].name==='SIGN'&&!!wall!==!!c.wall){c.wall=wall?1:0;c.face=face||0;setBox(c);if(c.mesh){scene.remove(c.mesh);c.mesh=null;}drawType(t);}if(c&&(col!=null||nc))setProps([c],col??undefined,!!nc);if(!c||id===undefined)continue;
-    const o=objs.get(id);if(!o)objs.set(id,c.o);
+    const o=objs.get(id);if(!o){objs.set(id,c.o);c.o.uid=typeof id==='string'?id:newUid();} // keeps its id, so it's the same object for every player
     else if(o.path){addPiece(o,c);drawType(t);}
     else{o.x0=Math.min(o.x0,x);o.y0=Math.min(o.y0,y);o.z0=Math.min(o.z0,z);o.x1=Math.max(o.x1,x);o.y1=Math.max(o.y1,y);o.z1=Math.max(o.z1,z);c.o=o;}}}catch(e){}}
 loadData((()=>{try{return localStorage.getItem('apetag-build');}catch(e){return null;}})());
@@ -1285,13 +1288,13 @@ const slotGet=i=>{try{return localStorage.getItem('apetag-slot-'+i);}catch(e){re
 BOARD.page='saves';
 let PEERS=[],ROOM=null,sentMe='';
 const look=(name,rgb)=>({name:String(name||'APE').slice(0,14),color:'rgb('+(Array.isArray(rgb)?rgb:[4,3,3]).slice(0,3).map(v=>Math.round(Math.max(0,Math.min(9,+v||0))/9*255)).join(',')+')'});
-const whoIsHere=()=>[{...look(CFG.name,CFG.rgb),me:true},...PEERS.filter(q=>!q.sameTab&&q.kind!=='agent').map(q=>look(q.presence.name,q.presence.rgb))];
+const whoIsHere=()=>[{...look(CFG.name,CFG.rgb),me:true},...(typeof NET!=='undefined'&&NET?[...NET.peers.values()].map(P=>look(P.name,P.rgb)):[]),...PEERS.filter(q=>!q.sameTab&&q.kind!=='agent').map(q=>look(q.presence.name,q.presence.rgb))];
 function shareMe(){const me=JSON.stringify({name:CFG.name,rgb:CFG.rgb});if(ROOM&&me!==sentMe){sentMe=me;ROOM.presence(JSON.parse(me)).catch?.(()=>{});}}
 (async()=>{try{ROOM=await window.claude?.use('room');if(ROOM){ROOM.onPeers(c=>{PEERS=c.peers;drawBoard();});shareMe();}}catch(e){}})();
 function drawBoard(){
   const g=BOARD.cv.getContext('2d');g.fillStyle='#173b2c';g.fillRect(0,0,512,384);
   g.textBaseline='middle';g.textAlign='center';g.font='26px PixelGame,system-ui';
-  for(const[id,label,x]of[['saves','SAVES',12],['people','LEADERBOARD',260]]){const on=BOARD.page===id;g.fillStyle=on?'#ffc83d':'#0f2a1f';g.fillRect(x,8,240,46);g.fillStyle=on?'#173b2c':'#ffc83d';g.fillText(id==='saves'&&BOARD.note?BOARD.note:label,x+120,32);}
+  for(const[id,label,x]of[['saves','SAVES',12],['people',typeof NET!=='undefined'&&NET&&NET.on?(NET.full?'LOBBY FULL':'ONLINE '+(NET.peers.size+1)+'/'+NET.MAX):typeof NET!=='undefined'&&NET&&NET.status?NET.status:'PLAYERS',260]]){const on=BOARD.page===id;g.fillStyle=on?'#ffc83d':'#0f2a1f';g.fillRect(x,8,240,46);g.fillStyle=on?'#173b2c':'#ffc83d';g.fillText(id==='saves'&&BOARD.note?BOARD.note:label,x+120,32);}
   if(BOARD.page==='people'){
     const list=whoIsHere();g.textAlign='left';g.font='28px PixelGame,system-ui';
     list.slice(0,7).forEach((q,i)=>{const y=70+i*43;g.fillStyle=q.color;g.fillRect(28,y,32,32);g.fillStyle='#fff';g.fillText(q.name+(q.me?' (you)':''),78,y+17);});
@@ -1396,7 +1399,7 @@ function playDied(){
   const src=AC.createBufferSource(),g=AC.createGain();src.buffer=list[0];g.gain.value=.9;src.connect(g);g.connect(MIX);src.start();
 }
 function die(why){
-  if(death.state!=='alive'||!R.xr.isPresenting)return false;
+  if(death.state!=='alive'||!(R.xr.isPresenting||MOBILE.on))return false;
   death.state='dying';death.t=0;death.why=why||'';death.sfx=false;death.count++;
   for(const h of hands){unheld(h);h.drag=null;h.stick=null;h.gst=0;}MENU.open=0;kbClose();spkClose();
   if(vel.length()>2)vel.setLength(2); // you keep drifting down a little, then hang there (gentle on the stomach)
@@ -1408,7 +1411,7 @@ function deathUpdate(dt){
   vel.multiplyScalar(Math.exp(-1.6*dt));rig.position.addScaledVector(vel,dt);rig.updateMatrixWorld(true);
   if(!d.sfx&&d.t>=tText-.2){d.sfx=true;playDied();} // the clip swells for a moment first, so it starts a little early
   if(d.t>=tText&&d.t<tBlack){
-    const k=d.t-tText,cp=head(),camQ=wq(cam);
+    const k=d.t-tText,cp=MOBILE.on?MCAM.position.clone():head(),camQ=MOBILE.on?MCAM.quaternion.clone():wq(cam);
     if(!diedText.visible)d.textQ=camQ.clone();else d.textQ.slerp(camQ,1-Math.exp(-5*dt)); // the words follow your view, softly
     diedText.visible=true;diedText.quaternion.copy(d.textQ);diedText.position.copy(cp).add(X(V(0,.12,-2.4),d.textQ));
     const slam=k<.12?3.4-2.4*Math.pow(k/.12,2):1+.18*Math.exp(-(k-.12)*12)*Math.cos((k-.12)*30); // slams in big and settles
@@ -1429,7 +1432,7 @@ function deathUpdate(dt){
   if(d.t>=tBack)respawn(); // ...and back to the start
 }
 function respawn(){
-  rig.position.copy(SPAWN);vel.set(0,0,0);resetHands();FLY.on=false;
+  rig.position.copy(SPAWN);vel.set(0,0,0);if(!MOBILE.on)resetHands();else{MOBILE.hands.forEach(H=>{H.plant=null;H.swing=null;H.T=null;});MOBILE.target=null;}FLY.on=false;
   for(const L of diedLetters){L.mesh.position.copy(L.home);L.mesh.rotation.set(0,0,0);}
   diedText.visible=false;veinsSet(0,0,0);death.state='alive';deathFade=1; // then it fades back in
 }
@@ -2024,7 +2027,7 @@ function partsUpdate(dt){
         const t=g.worldToLocal(fingerTip(h)),depth=TOP+.01-t.y; // only the red cap itself, not the whole block (in the button's own frame, so it works tipped over too)
         if(Math.hypot(t.x,t.z)<.3&&depth>0&&depth<.3&&depth>push){push=Math.min(TRAVEL,depth);by=h;}}
       g.push=(g.push||0)+(push-(g.push||0))*(1-Math.exp(-(push>(g.push||0)?30:9)*dt)); // follows your finger down, springs back up gently
-      if(!g.down&&g.push>TRAVEL*.75){g.down=true;pulse(c);playClip('grab');if(by)buzzH(by,.5,40);}
+      if(!g.down&&g.push>TRAVEL*.75){g.down=true;pulse(c);if(window.netPulse)netPulse(c);playClip('grab');if(by)buzzH(by,.5,40);}
       else if(g.down&&g.push<TRAVEL*.3)g.down=false; // has to come most of the way up before it can click again
       g.cap.position.y=.60-g.push;
     }
@@ -2431,7 +2434,7 @@ function leverUpdate(h,hp,grip){
     g.slide.position.x=x;g.updateMatrixWorld(true);h.stick=knobAt(g);return;}
   const pivot=g.arm.getWorldPosition(V()),d=hp.clone().sub(pivot).applyQuaternion(wq(g).invert()); // in the lever's own frame, so it works tipped over too
   c.tilt=Math.max(-LEVER_SWING,Math.min(LEVER_SWING,Math.atan2(d.z,Math.max(.02,d.y))));
-  if(Math.abs(c.tilt)>LEVER_SWING/2&&c.tilt>0!==!!c.on){c.on=c.tilt>0;pulse(c,c.on);buzzH(h,.7,60);playClip('grab');}
+  if(Math.abs(c.tilt)>LEVER_SWING/2&&c.tilt>0!==!!c.on){c.on=c.tilt>0;pulse(c,c.on);if(window.netPulse)netPulse(c,c.on,c.tilt);buzzH(h,.7,60);playClip('grab');}
   g.arm.rotation.x=c.tilt;g.updateMatrixWorld(true);h.stick=knobAt(g);
 }
 function buildUpdate(dt){
@@ -2764,6 +2767,312 @@ function film(now,dt){
 }
 return{body:tablet,live:LIVE,liveStart,liveStop,update(now,dt){controls();followDot(dt);film(now,dt);}};
 })();
+/* ===== MULTIPLAYER: one public lobby, up to 5 apes, one shared world, voice from each ape's head.
+   Supabase only introduces players to each other; everything else (moves, building, voices) goes straight between them. ===== */
+var NET={id:Math.random().toString(36).slice(2,10),t:Date.now(),on:false,full:false,ch:null,peers:new Map(),members:[],
+  snap:new Map(),applying:false,diffT:0,sendT:0,MAX:5,host:false,got:false};
+async function netLobby(){ // the "find each other" part: who's in the lobby, and passing connection notes
+  const L={members:()=>[],send:()=>{},onMembers:()=>{},onSig:()=>{},close:()=>{}};
+  if(window.CREAPE_TEST_LOBBY){window.CREAPE_TEST_LOBBY(L);return L;} // tests stand in for Supabase
+  if(!SUPA.url||!SUPA.key)throw new Error('nokeys');
+  if(!window.supabase)await loadScript('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js');
+  const client=window.supabase.createClient(SUPA.url,SUPA.key),ch=client.channel('creape-lobby',{config:{broadcast:{self:false},presence:{key:NET.id}}});
+  ch.on('presence',{event:'sync'},()=>{const st=ch.presenceState(),list=[];for(const k in st)for(const m of st[k])list.push(m);L.onMembers(list);});
+  ch.on('broadcast',{event:'sig'},m=>{const d=m.payload;if(d&&d.to===NET.id)L.onSig(d);});
+  await new Promise((ok,no)=>{const t=setTimeout(()=>no(new Error('timeout')),10000);ch.subscribe(st=>{if(st==='SUBSCRIBED'){clearTimeout(t);ok();}else if(st==='CHANNEL_ERROR'||st==='TIMED_OUT'){clearTimeout(t);no(new Error(st));}});});
+  await ch.track({id:NET.id,t:NET.t,name:CFG.name,rgb:CFG.rgb});
+  L.send=d=>ch.send({type:'broadcast',event:'sig',payload:d});L.close=()=>{try{ch.untrack();client.removeChannel(ch);}catch(e){}};
+  return L;}
+async function netJoin(){
+  if(NET.on||NET.joining)return;NET.joining=true;
+  try{NET.lobby=await netLobby();}catch(e){NET.joining=false;NET.status=e.message==='nokeys'?'OFFLINE':'NO CONNECTION';drawBoard();return;}
+  NET.on=true;NET.joining=false;NET.status='ONLINE';
+  NET.lobby.onMembers=list=>netMembers(list);NET.lobby.onSig=d=>netSig(d);
+  netMembers(NET.lobby.members());drawBoard();
+}
+function netLeave(){if(!NET.on)return;for(const id of[...NET.peers.keys()])netDrop(id);NET.lobby&&NET.lobby.close();Object.assign(NET,{on:false,lobby:null,members:[],host:false,got:false,status:''});drawBoard();}
+function netMembers(list){
+  const seen=new Set(),all=list.filter(m=>m&&m.id&&!seen.has(m.id)&&seen.add(m.id)).sort((a,b)=>a.t-b.t||(a.id<b.id?-1:1));
+  const room=all.slice(0,NET.MAX); // the first 5 to arrive play together
+  NET.full=!room.some(m=>m.id===NET.id)&&all.some(m=>m.id===NET.id);NET.members=room;
+  NET.host=room.length>0&&room[0].id===NET.id; // the first one here keeps the world everyone shares
+  if(room.length<=1)NET.got=true; // alone: your own world is the world
+  for(const id of[...NET.peers.keys()])if(NET.full||!room.some(m=>m.id===id))netDrop(id);
+  if(!NET.full)for(const m of room)if(m.id!==NET.id&&!NET.peers.has(m.id)&&NET.id<m.id)netCall(m); // one side of each pair starts the call
+  drawBoard();
+}
+function netPeer(m){
+  const pc=new RTCPeerConnection(ICE),P={id:m.id,name:m.name||'APE',rgb:m.rgb||[4,3,3],t:m.t||0,pc,u:null,r:null,ape:null,pending:[]};NET.peers.set(m.id,P);
+  pc.onicecandidate=e=>{if(e.candidate)NET.lobby.send({to:m.id,from:NET.id,kind:'ice',c:e.candidate.toJSON()});};
+  pc.ontrack=e=>netVoice(P,e.streams[0]||new MediaStream([e.track]));
+  pc.ondatachannel=e=>netChan(P,e.channel);
+  pc.onconnectionstatechange=()=>{if(pc.connectionState==='failed')netDrop(m.id);drawBoard();};
+  return P;}
+const netVoiceSlot=(P,tr)=>{P.voice=tr;tr.direction='sendrecv';if(MICSTREAM)tr.sender.replaceTrack(MICSTREAM.getAudioTracks()[0]).catch(()=>{});}; // voice: your mic goes here as soon as it's on
+async function netCall(m){const P=netPeer(m),pc=P.pc;netVoiceSlot(P,pc.addTransceiver('audio',{direction:'sendrecv'}));
+  netChan(P,pc.createDataChannel('u',{ordered:false,maxRetransmits:0}));netChan(P,pc.createDataChannel('r'));
+  await pc.setLocalDescription(await pc.createOffer());NET.lobby.send({to:m.id,from:NET.id,kind:'offer',sdp:pc.localDescription.toJSON(),me:{name:CFG.name,rgb:CFG.rgb,t:NET.t}});}
+async function netSig(d){
+  let P=NET.peers.get(d.from);
+  if(d.kind==='offer'){if(P)netDrop(d.from);P=netPeer({id:d.from,...(d.me||{})});await P.pc.setRemoteDescription(d.sdp);
+    const tr=P.pc.getTransceivers().find(t=>t.receiver.track&&t.receiver.track.kind==='audio');if(tr)netVoiceSlot(P,tr);
+    await P.pc.setLocalDescription(await P.pc.createAnswer());
+    NET.lobby.send({to:d.from,from:NET.id,kind:'answer',sdp:P.pc.localDescription.toJSON()});for(const c of P.pending)P.pc.addIceCandidate(c).catch(()=>{});P.pending=[];}
+  else if(d.kind==='answer'&&P){await P.pc.setRemoteDescription(d.sdp).catch(()=>{});for(const c of P.pending)P.pc.addIceCandidate(c).catch(()=>{});P.pending=[];}
+  else if(d.kind==='ice'&&P){if(P.pc.remoteDescription)P.pc.addIceCandidate(d.c).catch(()=>{});else P.pending.push(d.c);}
+}
+function netDrop(id){const P=NET.peers.get(id);if(!P)return;NET.peers.delete(id);try{P.pc.close();}catch(e){}
+  if(P.ape){scene.remove(P.ape.root);scene.remove(P.ape.tag);P.ape=null;}if(P.audio){try{P.audio.el.srcObject=null;P.audio.src.disconnect();P.audio.pan.disconnect();}catch(e){}}drawBoard();}
+function netChan(P,ch){
+  ch.binaryType='arraybuffer';P[ch.label]=ch;
+  ch.onopen=()=>{if(ch.label==='r'){netSend(P,{t:'hi',name:CFG.name,rgb:CFG.rgb});
+    if(NET.host&&NET.got)netSend(P,{t:'world',data:[...BUILD.cells.values()].map(cellEntry)});} // newcomers get the world you all share
+    drawBoard();};
+  ch.onmessage=e=>{if(typeof e.data!=='string'){netPose(P,new Float32Array(e.data));return;}let m;try{m=JSON.parse(e.data);}catch(x){return;}netMsg(P,m);};}
+const netSend=(P,m)=>{if(P.r&&P.r.readyState==='open')P.r.send(JSON.stringify(m));};
+const netAll=m=>{for(const P of NET.peers.values())netSend(P,m);};
+function netMsg(P,m){
+  if(m.t==='hi'){P.name=String(m.name||'APE').slice(0,14);P.rgb=m.rgb;if(P.ape)P.ape.colour(P.rgb),P.ape.label(P.name);drawBoard();}
+  else if(m.t==='world'&&!NET.host&&Array.isArray(m.data)){ // joining: you get the shared world (your own build is kept aside, in a backup)
+    try{if(!localStorage.getItem('creape-solo-backup'))localStorage.setItem('creape-solo-backup',localStorage.getItem('apetag-build')||'[]');}catch(e){}
+    NET.applying=true;clearBuild();loadData(JSON.stringify(m.data));BTYPES.forEach((_,t)=>drawType(t));saveBuild();NET.applying=false;NET.snap=netSnap();NET.got=true;}
+  else if(m.t==='objs'){netApplyObjs(m.set||{},m.gone||[]);}
+  else if(m.t==='pulse'){const c=BUILD.cells.get(m.k);if(!c)return;const g=PARTS.get(c);
+    if(nameOf(c)==='LEVER'){c.on=!!m.s;c.tilt=m.tilt||0;if(g&&g.arm)g.arm.rotation.x=c.tilt;pulse(c,c.on);}
+    else{if(g)g.push=.05;pulse(c);}} // the button dips for everyone
+}
+// --- the shared world: after any change, send each object that changed (whole), and the ones that are gone
+function netSnap(){const m=new Map();for(const c of BUILD.cells.values()){const e=cellEntry(c),k=e[4];(m.get(k)||m.set(k,[]).get(k)).push(e);}
+  const out=new Map();for(const[k,v]of m)out.set(k,JSON.stringify(v));return out;}
+function netChanged(){if(!NET||!NET.on||NET.applying||!NET.got)return;clearTimeout(NET.diffT);NET.diffT=setTimeout(netDiff,120);} // a burst of changes goes as one message
+function netDiff(){if(!NET.on||!NET.peers.size){NET.snap=netSnap();return;}
+  const now=netSnap(),set={},gone=[];
+  for(const[k,v]of now)if(NET.snap.get(k)!==v)set[k]=JSON.parse(v);
+  for(const k of NET.snap.keys())if(!now.has(k))gone.push(k);
+  NET.snap=now;if(Object.keys(set).length||gone.length)netAll({t:'objs',set,gone});}
+function netApplyObjs(set,gone){
+  NET.applying=true;const kill=new Set([...gone,...Object.keys(set)]),types=new Set();
+  for(const c of[...BUILD.cells.values()])if(kill.has(c.o.uid)){c.o.dead=true;types.add(c.t);dropCell(c);}
+  for(const h of hands){if(h.drag&&h.drag.o&&h.drag.o.dead)h.drag=null;}if(SEL.o&&SEL.o.dead)SEL.o=null;
+  for(const k in set){loadData(JSON.stringify(set[k]));for(const e of set[k]){const t=BTYPES.findIndex(b=>b.name===e[3]);if(t>=0)types.add(t);}}
+  types.forEach(t=>drawType(t));saveBuild();NET.applying=false;
+  const now=netSnap();for(const k of kill){if(now.has(k))NET.snap.set(k,now.get(k));else NET.snap.delete(k);}} // so it isn't sent straight back
+function netPulse(c,s,tilt){if(NET&&NET.on&&NET.peers.size)netAll({t:'pulse',k:keyOf(c),s,tilt});}
+function netMic(m){if(!NET)return;for(const P of NET.peers.values())if(P.voice)P.voice.sender.replaceTrack(m.getAudioTracks()[0]).catch(()=>{});}
+// --- voices come out of each ape's head
+function netVoice(P,stream){
+  if(!AC||!MIX)return;
+  const el=new Audio();el.srcObject=stream;el.muted=true;el.play().catch(()=>{}); // (the browser only lets the sound flow once it's attached to something)
+  const src=AC.createMediaStreamSource(stream),pan=AC.createPanner(),g=AC.createGain();
+  pan.panningModel='HRTF';pan.distanceModel='inverse';pan.refDistance=1.2;pan.rolloffFactor=1.2;g.gain.value=1.4;
+  src.connect(g).connect(pan).connect(MIX);P.audio={el,src,pan};} // through MIX: muffled under water, and in recordings
+// --- other players' apes: the whole ape, posed exactly like the player's own
+const BONES=()=>avatar.mesh.skeleton.bones;
+function netCloneApe(rgb,name){
+  const root=avatar.clone(true),map=new Map();root.traverse(o=>{if(o.isBone)map.set(o.name,o);});
+  let body=null,arms=null;
+  root.traverse(o=>{if(!o.isSkinnedMesh)return;const sk=o.skeleton;o.bind(new T.Skeleton(sk.bones.map(b=>map.get(b.name)),sk.boneInverses),o.bindMatrix);
+    if(o.geometry===avatar.mesh.geometry)arms=o;else body=o;});
+  if(arms)arms.visible=false; // the full body copy is shown instead
+  const F={cv:document.createElement('canvas')};F.cv.width=MOUTH.live?MOUTH.live.width:256;F.cv.height=F.cv.width;F.g=F.cv.getContext('2d');if(MOUTH.base)F.g.drawImage(MOUTH.base,0,0);
+  F.tex=new T.CanvasTexture(F.cv);if(MOUTH.tex){F.tex.flipY=MOUTH.tex.flipY;F.tex.encoding=MOUTH.tex.encoding;}
+  const mats=[].concat(avatar.mesh.material).map(m=>{const c=m.clone();if(m.name==='MonkeFace'){c.map=F.tex;c.emissiveMap=F.tex;}return c;});
+  if(body){body.material=mats;body.castShadow=true;body.frustumCulled=false;body.visible=true;}
+  const bones=BONES().map(b=>map.get(b.name));
+  // name over the head
+  const tcv=document.createElement('canvas');tcv.width=256;tcv.height=64;const ttex=new T.CanvasTexture(tcv);
+  const tag=new T.Sprite(new T.SpriteMaterial({map:ttex,transparent:true,depthWrite:false}));tag.scale.set(.42,.105,1);tag.renderOrder=20;scene.add(tag);
+  const A={root,bones,face:F,mats,tag,head:map.get('Head'),
+    colour(rgb){const hex=light=>(Array.isArray(rgb)?rgb:[4,3,3]).reduce((t,v)=>{const c=Math.max(0,Math.min(9,+v||0))/9*255;return t*256+Math.round(light?c+(255-c)*.45:c);},0);
+      for(const m of mats){m.color.setHex(/LIGHTFUR|MonkeFace/.test(m.name)?hex(true):hex(false));if(m.name==='MonkeFace')m.emissive.setHex(hex(true)).multiplyScalar(1.3);}},
+    label(n){const g=tcv.getContext('2d');g.clearRect(0,0,256,64);g.font='34px PixelGame,sans-serif';g.textAlign='center';g.textBaseline='middle';
+      const w=Math.min(248,g.measureText(n).width+28);g.fillStyle='rgba(12,14,20,.6)';g.fillRect(128-w/2,8,w,48);g.fillStyle='#fff';g.fillText(n,128,34);ttex.needsUpdate=true;}};
+  A.colour(rgb);A.label(name);scene.add(root);
+  const _remove=scene.remove.bind(scene);A.root.userData.tag=tag;
+  return A;}
+// what gets sent about you, about 15 times a second: where your ape is, its whole pose, and your face
+function netPack(){
+  const B=BONES(),f=MOUTH.sent||[0,0,1,1],a=new Float32Array(7+4+B.length*10);let i=0;
+  for(const v of[...avatar.position.toArray(),...avatar.quaternion.toArray(),...f])a[i++]=v;
+  for(const b of B){a.set(b.position.toArray(),i);a.set(b.quaternion.toArray(),i+3);a.set(b.scale.toArray(),i+7);i+=10;}
+  return a.buffer;}
+function netPose(P,a){P.last=a;P.at=performance.now();}
+function netUpdate(dt){
+  if(!NET.on)return;
+  if(!NET.joinedVR&&R.xr.isPresenting)NET.joinedVR=true;
+  NET.sendT-=dt;if(NET.sendT<=0&&avatar){NET.sendT=1/15;const buf=netPack();for(const P of NET.peers.values())if(P.u&&P.u.readyState==='open')try{P.u.send(buf);}catch(e){}}
+  if(!avatar)return;
+  const k=1-Math.exp(-18*dt),q=new T.Quaternion(),v=V();
+  for(const P of NET.peers.values()){
+    if(!P.last)continue;
+    if(!P.ape){P.ape=netCloneApe(P.rgb,P.name);P.snapNext=true;}
+    const A=P.ape,a=P.last,B=A.bones,s=P.snapNext?1:k;P.snapNext=false;
+    A.root.position.lerp(v.set(a[0],a[1],a[2]),s);A.root.quaternion.slerp(q.set(a[3],a[4],a[5],a[6]),s);A.root.scale.copy(avatar.scale);
+    for(let j=0,i=11;j<B.length;j++,i+=10){const b=B[j];if(!b)continue;b.position.lerp(v.set(a[i],a[i+1],a[i+2]),s);b.quaternion.slerp(q.set(a[i+3],a[i+4],a[i+5],a[i+6]),s);b.scale.set(a[i+7],a[i+8],a[i+9]);}
+    A.root.updateMatrixWorld(true);
+    mouthDraw(a[7],a[8],a[9],a[10],A.face); // their mouth, nostrils and blinks
+    const hp=A.head.getWorldPosition(v);A.tag.position.copy(hp).add(V(0,.42,0));
+    if(P.audio){const pn=P.audio.pan;if(pn.positionX){pn.positionX.value=hp.x;pn.positionY.value=hp.y;pn.positionZ.value=hp.z;}else pn.setPosition(hp.x,hp.y,hp.z);}
+    A.root.visible=A.tag.visible=performance.now()-P.at<4000; // gone quiet for a while: hide them until they're back
+  }
+}
+// leaving the page: say goodbye
+addEventListener('pagehide',()=>netLeave());
+/* ===== PHONES (and computers without a headset): a joystick, a jump button, and a camera behind your ape.
+   The ape moves like a real one: knuckles plant on the ground and stay put while the body swings over them,
+   one hand after the other when walking, both together when running; it crouches before a jump, reaches out in
+   the air, slams down on landing, and does breaststroke in water. The arms are posed by the same code as VR apes,
+   so everyone sees phone players move properly too. ===== */
+var MOBILE={on:false,face:0,cy:0,cp:.38,dist:2.7,joy:{x:0,y:0},keys:{},jumpHeld:false,jumpQ:0,ground:false,coyote:0,crouch:0,dip:0,dipV:0,
+  phase:0,walk:0,H:.72,hands:[{},{}],swim:0,target:null,airT:0};
+const MCAM=new T.PerspectiveCamera(68,innerWidth/innerHeight,.05,400);
+const mobUA=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)||matchMedia('(pointer: coarse)').matches;
+const isHeadset=/OculusBrowser|Quest|Pico|Wolvic/i.test(navigator.userAgent);
+function groundAt(x,z,fromY){const h=cast(V(x,fromY,z),.02,V(0,-1,0),fromY+3);return h?h.point.y:null;}
+function startMobile(){
+  if(MOBILE.on||R.xr.isPresenting)return;MOBILE.on=true;ensureAudio();
+  if(mobUA){try{document.documentElement.requestFullscreen?.().then(()=>screen.orientation?.lock?.('landscape').catch(()=>{})).catch(()=>{});}catch(e){}}
+  rig.position.copy(SPAWN);rig.rotation.set(0,0,0);vel.set(0,0,0);cam.rotation.order='YXZ';cam.position.set(0,MOBILE.H,0);MOBILE.face=0;MOBILE.cy=0;
+  hands.forEach((h,i)=>{h.side=i?'right':'left';h.src={handedness:h.side,gamepad:{buttons:[{value:0},{value:1},{},{},{value:1}],hapticActuators:[]},fake:true};h.last=null;h.g.visible=true;});
+  if(avatar&&avatar.mesh){avatar.mesh.ghost.material=avatar.mesh.material;avatar.mesh.visible=false;} // you see your whole ape
+  mobUI();netJoin();
+}
+// ---- touch / mouse / keys
+function mobUI(){
+  const css=document.createElement('style');css.textContent=`#mui{position:fixed;inset:0;pointer-events:none;z-index:20;font-family:PixelGame,system-ui,sans-serif;user-select:none;-webkit-user-select:none}
+  #mjoy{position:absolute;width:150px;height:150px;margin:-75px 0 0 -75px;border-radius:50%;background:rgba(16,38,28,.35);border:3px solid rgba(255,200,61,.55);display:none}
+  #mknob{position:absolute;left:50%;top:50%;width:66px;height:66px;margin:-33px 0 0 -33px;border-radius:50%;background:rgba(255,200,61,.85);box-shadow:0 3px 10px rgba(0,0,0,.35)}
+  #mjump{position:absolute;right:max(26px,env(safe-area-inset-right));bottom:34px;width:96px;height:96px;border-radius:50%;background:rgba(255,200,61,.88);color:#173b2c;border:0;font:inherit;font-size:22px;pointer-events:auto;touch-action:none;box-shadow:0 4px 14px rgba(0,0,0,.35)}
+  #mjump.down{transform:scale(.92);background:#ffe08a}
+  #mnet{position:absolute;left:14px;top:12px;color:#eef6ee;font-size:16px;text-shadow:0 2px 4px rgba(0,0,0,.6)}
+  #mfade{position:absolute;inset:0;background:#000;opacity:0}
+  #mhint{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);color:rgba(238,246,238,.8);font-size:14px;text-shadow:0 2px 4px rgba(0,0,0,.6);transition:opacity 1s}`;
+  document.head.appendChild(css);
+  const ui=document.createElement('div');ui.id='mui';ui.innerHTML='<div id="mfade"></div><div id="mjoy"><div id="mknob"></div></div><button id="mjump" aria-label="Jump">JUMP</button><div id="mnet"></div><div id="mhint">'+(mobUA?'LEFT THUMB: MOVE · DRAG: LOOK':'WASD: MOVE · SPACE: JUMP · DRAG: LOOK')+'</div>';document.body.appendChild(ui);
+  setTimeout(()=>{const h=document.getElementById('mhint');if(h)h.style.opacity=0;},6000);
+  const cv=R.domElement;cv.style.touchAction='none';
+  const joy=document.getElementById('mjoy'),knob=document.getElementById('mknob'),jump=document.getElementById('mjump');
+  if(!mobUA)jump.style.display='none';
+  let jid=null,jx=0,jy=0;const looks=new Map();
+  cv.addEventListener('pointerdown',e=>{
+    if(e.pointerType!=='mouse'&&jid===null&&e.clientX<innerWidth*.45&&e.clientY>innerHeight*.3){jid=e.pointerId;jx=e.clientX;jy=e.clientY;joy.style.left=jx+'px';joy.style.top=jy+'px';joy.style.display='block';knob.style.transform='';}
+    else looks.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    cv.setPointerCapture?.(e.pointerId);});
+  cv.addEventListener('pointermove',e=>{
+    if(e.pointerId===jid){let dx=e.clientX-jx,dy=e.clientY-jy;const l=Math.hypot(dx,dy),m=60;if(l>m){dx*=m/l;dy*=m/l;}knob.style.transform=`translate(${dx}px,${dy}px)`;MOBILE.joy.x=dx/m;MOBILE.joy.y=dy/m;return;}
+    const L=looks.get(e.pointerId);if(!L)return;const k=mobUA?.006:.005;MOBILE.cy-=(e.clientX-L.x)*k;MOBILE.cp=Math.max(-.35,Math.min(1.25,MOBILE.cp+(e.clientY-L.y)*k));L.x=e.clientX;L.y=e.clientY;});
+  const up=e=>{if(e.pointerId===jid){jid=null;MOBILE.joy.x=MOBILE.joy.y=0;joy.style.display='none';}looks.delete(e.pointerId);};
+  cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+  jump.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();MOBILE.jumpHeld=true;MOBILE.jumpQ=.2;jump.classList.add('down');});
+  const jup=e=>{MOBILE.jumpHeld=false;jump.classList.remove('down');};jump.addEventListener('pointerup',jup);jump.addEventListener('pointercancel',jup);jump.addEventListener('pointerleave',jup);
+  addEventListener('keydown',e=>{MOBILE.keys[e.code]=true;if(e.code==='Space'){MOBILE.jumpHeld=true;if(!e.repeat)MOBILE.jumpQ=.2;e.preventDefault();}});
+  addEventListener('keyup',e=>{MOBILE.keys[e.code]=false;if(e.code==='Space')MOBILE.jumpHeld=false;});
+  addEventListener('wheel',e=>{MOBILE.dist=Math.max(1.4,Math.min(6,MOBILE.dist*(1+e.deltaY*.001)));},{passive:true});
+}
+// ---- the ape's movement and its hands
+const sm=x=>{x=Math.max(0,Math.min(1,x));return x*x*(3-2*x);};
+function mobileUpdate(dt){
+  const M=MOBILE,K=M.keys;
+  // what you're asking for: stick (or keys), turned by where the camera faces
+  let jx=M.joy.x,jy=M.joy.y;if(K.KeyA||K.ArrowLeft)jx-=1;if(K.KeyD||K.ArrowRight)jx+=1;if(K.KeyW||K.ArrowUp)jy-=1;if(K.KeyS||K.ArrowDown)jy+=1;
+  let amt=Math.min(1,Math.hypot(jx,jy));if(amt<.12)amt=0;
+  const cf=V(-Math.sin(M.cy),0,-Math.cos(M.cy)),cr=V(Math.cos(M.cy),0,-Math.sin(M.cy));
+  const want=cr.clone().multiplyScalar(jx).addScaledVector(cf,-jy);if(want.lengthSq()>1e-6)want.normalize();
+  const eye=head(),bodyP=eye.clone().add(V(0,-.45,0)),wet=inWater(bodyP),headWet=inWater(eye);
+  const top=wet?3.4:amt>.85?3.6:2.4*amt/.85;const speed=wet?2.2*amt:top*amt/(amt||1);
+  // turn the body toward where you're going
+  if(amt>0){const goal=Math.atan2(-want.x,-want.z);let d=goal-M.face;d=Math.atan2(Math.sin(d),Math.cos(d));M.face+=d*(1-Math.exp(-(wet?6:10)*dt));}
+  const FF=V(-Math.sin(M.face),0,-Math.cos(M.face)),RR=V(Math.cos(M.face),0,-Math.sin(M.face));
+  // horizontal: quick to get going, quick to stop (apes are grippy), slippery on ice
+  const hv=V(vel.x,0,vel.z),goalV=want.clone().multiplyScalar(speed),grip=M.ground?(M.onIce?1.2:12):wet?3:2.2;
+  hv.lerp(goalV,1-Math.exp(-grip*dt));vel.x=hv.x;vel.z=hv.z;
+  // vertical
+  M.jumpQ=Math.max(0,M.jumpQ-dt);M.coyote=M.ground?.12:Math.max(0,M.coyote-dt);
+  if(wet){
+    const s=surfaceAbove(headWet?eye:bodyP),deep=Math.min(1,Math.max(0,(s-eye.y)/2));
+    if(headWet)vel.y+=Math.max(0,(.5+2.9*deep-Math.max(0,vel.y))*(.7+2.3*deep))*dt;else vel.y+=((s+.12-eye.y)*14-vel.y*5)*dt; // same floating as VR
+    if(M.jumpHeld)vel.y+=6*dt; // jump = swim up
+    vel.y*=Math.exp(-2*dt);M.crouch=0;
+  }else{
+    if(M.jumpQ>0&&M.coyote>0&&M.crouch<=0){M.crouch=.11;M.jumpQ=0;} // a quick crouch first...
+    if(M.crouch>0){M.crouch-=dt;if(M.crouch<=0){vel.y=4.7;M.ground=false;M.coyote=0;M.airT=0;}} // ...then up
+    vel.y-=9.8*dt;if(!M.jumpHeld&&vel.y>0)vel.y-=9.8*dt*.6; // let go early for a smaller hop
+  }
+  // move, then push out of anything solid (head, chest, and the bottom of the body)
+  const vy0=vel.y;rig.position.addScaledVector(vel,dt);
+  let ground=false,iceUnder=false;
+  for(const[off,r]of[[V(0,0,0),.15],[V(0,-.3,0).addScaledVector(FF,-.18),.24],[V(0,-M.H+.2,0),.2]]){
+    const p=rig.position.clone().add(V(0,M.H,0)).add(off),b4=p.clone(),n=collide(p,r); // measured from the feet, so the bob and dips don't jolt the body
+    if(n){const d=p.sub(b4);rig.position.add(d);if(n.y>.6){ground=true;}const into=vel.dot(n);if(into<0)vel.addScaledVector(n,-into);}}
+  if(ground){const under=boxes.find(b=>b.kind===ICY&&b.distanceToPoint(rig.position.clone().add(V(0,-.05,0)))<.08);iceUnder=!!under;}
+  M.onIce=iceUnder;
+  if(ground&&!M.ground&&!wet&&vy0<-2.5){M.dip=Math.min(.16,-vy0*.025);M.dipV=0;thud(-vy0*.6,head().add(V(0,-M.H,0)),1);} // landing: the body sinks into it, then springs back
+  M.ground=ground;if(!ground)M.airT+=dt;else M.airT=0;
+  if(rig.position.y<-8)die('out'); // fell off the map
+  // the body: a little bob with each step, a dip when landing or crouching
+  const hs=Math.hypot(vel.x,vel.z);M.walk+=((M.ground&&!wet?Math.min(1,hs/2.4):0)-M.walk)*(1-Math.exp(-8*dt));
+  const runG=hs>2.7; // fast: both hands together (a bound), slower: one after the other
+  M.dipV+=(-M.dip*90-M.dipV*13)*dt;M.dip+=M.dipV*dt;
+  const bob=M.walk*(runG?.05:.03)*Math.sin(M.phase*Math.PI*2)**2;
+  cam.position.set(0,M.H-bob-Math.max(0,M.dip)-(M.crouch>0?.09:0)+(wet?0:0),0);
+  const pitch=wet?-.05:-.32+M.walk*.12+(M.ground?0:Math.max(-.3,Math.min(.3,vel.y*.05)));
+  const roll=runG?0:M.walk*.05*Math.sin(M.phase*Math.PI*2);
+  cam.rotation.set(pitch,M.face,roll);rig.updateMatrixWorld(true);
+  // ---- the hands
+  const eye2=head(),stride=.34+.26*Math.min(1,hs/3.6);
+  const shoulder=s=>eye2.clone().addScaledVector(FF,-.32).add(V(0,-.17,0)).addScaledVector(RR,s*.17);
+  const fist=s=>{const fDir=V(0,-1,0).addScaledVector(FF,.35).normalize(),palm=FF.clone().negate().addScaledVector(RR,-s*.4).normalize(); // knuckles down, palms facing back and in
+    return basis(fDir,palm.clone().cross(fDir).multiplyScalar(s)).multiply(basis(V(0,-1,0),V(0,0,-1)).invert());};
+  const homeXZ=s=>shoulder(s).addScaledVector(FF,.2+.12*M.walk).addScaledVector(RR,s*.09);
+  const lead=V(vel.x,0,vel.z);
+  hands.forEach((h,i)=>{
+    const s=i?1:-1,H=M.hands[i],bt=h.src.gamepad.buttons;let T;
+    if(wet){ // breaststroke: reach forward together, sweep out and back, tuck in
+      M.swim+=dt*(.6+hs*.6)/2;const a=(M.swim%1)*Math.PI*2,sh=shoulder(s);
+      T=sh.addScaledVector(FF,.42-.32*(1-Math.cos(a))/2).addScaledVector(RR,s*(.1+.32*Math.max(0,Math.sin(a)))).add(V(0,-.12-.08*Math.sin(a),0));
+      H.plant=null;bt[1].value=bt[0].value=.15;bt[4].value=.1;
+    }else if(!M.ground&&M.airT>.06){ // in the air: arms out and up going up, reaching down coming down
+      const sh=shoulder(s),up=vel.y>0;T=sh.addScaledVector(RR,s*(up?.42:.3)).addScaledVector(FF,up?.05:.3).add(V(0,up?.12:-.45,0));
+      H.plant=null;bt[1].value=bt[0].value=up?.2:.6;bt[4].value=.3;
+    }else{
+      const home=homeXZ(s);
+      if(!H.plant){const gy=groundAt(home.x,home.z,eye2.y+.2);H.plant=V(home.x,(gy??eye2.y-M.H)+.085,home.z);H.swing=null;} // just landed: hands slam down under the shoulders
+      const other=M.hands[1-i];
+      const off=H.plant.clone().sub(home);off.y=0;
+      const dir=lead.lengthSq()>.01?lead.clone().normalize():FF;const behind=-off.dot(dir),far=off.length();
+      const reachOver=H.plant.distanceTo(shoulder(s))>.66*1.12;
+      if(!H.swing){
+        const due=hs>.15?(behind>stride*.5&&(runG||!other.swing)):far>.16&&!other.swing; // walking: one at a time; standing: shuffle to get comfy
+        if(due||reachOver){const swingT=Math.max(.15,Math.min(.3,stride/(Math.max(hs,.6)*1.7)));H.swing={from:H.plant.clone(),t:0,dur:swingT};}
+      }
+      if(H.swing){const W=H.swing;W.t+=dt/W.dur;
+        const ahead=home.clone().addScaledVector(lead,W.dur*(1-W.t)+.0).addScaledVector(dir,hs>.15?stride*.5:0); // where it will land, guessed from how you're moving
+        const gy=groundAt(ahead.x,ahead.z,eye2.y+.25);ahead.y=(gy??eye2.y-M.H)+.085;
+        {const sh=shoulder(s),d=ahead.clone().sub(sh),most=.66*1.02;if(d.length()>most){const hz=Math.sqrt(Math.max(0,most*most-d.y*d.y)),fl=V(d.x,0,d.z);if(fl.length()>hz){fl.setLength(hz);ahead.x=sh.x+fl.x;ahead.z=sh.z+fl.z;}}} // never further than a comfortable arm's reach
+        const k=sm(W.t),lift=(.07+.07*Math.min(1,hs/3))*Math.sin(Math.PI*Math.min(1,W.t));
+        T=W.from.clone().lerp(ahead,k).add(V(0,lift,0));
+        if(W.t>=1){H.plant=ahead.clone();H.swing=null;T=H.plant.clone();if(hs>.5)M.phase+=.5;if(hs>.4)thud(.2+hs*.25,H.plant,1.1);}} // knuckles down, with a soft step sound
+      else T=H.plant.clone();
+      bt[1].value=bt[0].value=1;bt[4].value=1; // a fist: walking on the knuckles
+    }
+    H.T=H.T?H.T.lerp(T,1-Math.exp(-(H.plant&&!H.swing?40:16)*dt)):T.clone();
+    h.liveT=H.T.clone();h.liveQ=fist(s);
+    h.g.position.copy(rig.worldToLocal(H.T.clone()));h.g.updateMatrix();h.g.updateMatrixWorld(true); // (for splashes and touching things)
+  });
+  if(!M.hands[0].swing&&!M.hands[1].swing&&hs<.15)M.phase+=(Math.round(M.phase*2)/2-M.phase)*(1-Math.exp(-6*dt)); // settle the bob when standing
+  else if(hs>.15&&runG)M.phase+=hs*dt/stride*.5;
+}
+// ---- the camera behind you
+function mobileCam(dt){
+  const M=MOBILE,tgt=head().add(V(0,.12,0));M.target=M.target?M.target.lerp(tgt,1-Math.exp(-14*dt)):tgt.clone();
+  const dir=V(Math.sin(M.cy)*Math.cos(M.cp),Math.sin(M.cp),Math.cos(M.cy)*Math.cos(M.cp));let d=M.dist;
+  const hit=cast(M.target,.12,dir,d);if(hit)d=Math.max(.35,hit.distance-.05); // don't go through walls
+  MCAM.position.copy(M.target).addScaledVector(dir,d);MCAM.lookAt(M.target);MCAM.updateMatrixWorld(true);
+  if(AC){const L=AC.listener,f=X(V(0,0,-1),MCAM.quaternion),u=X(V(0,1,0),MCAM.quaternion),e=MCAM.position;
+    if(L.positionX){L.positionX.value=e.x;L.positionY.value=e.y;L.positionZ.value=e.z;L.forwardX.value=f.x;L.forwardY.value=f.y;L.forwardZ.value=f.z;L.upX.value=u.x;L.upY.value=u.y;L.upZ.value=u.z;}}
+  const n=document.getElementById('mnet');if(n){const t=NET&&NET.on?(NET.full?'LOBBY FULL':'ONLINE '+(NET.peers.size+1)+'/'+NET.MAX):NET&&NET.status?NET.status:'';if(n.textContent!==t)n.textContent=t;}
+  const fd=document.getElementById('mfade');if(fd)fd.style.opacity=deathFade;
+}
 // page loading screen: prepare every material once, then let you in
 (async()=>{
   const fill=document.getElementById('loadFill'),text=document.getElementById('loadText'),step=async(p,m)=>{fill.style.width=p+'%';text.textContent=m;await new Promise(r=>requestAnimationFrame(()=>setTimeout(r,0)));};
@@ -2774,10 +3083,15 @@ prev=0;
 R.setAnimationLoop(t=>{
   const dt=Math.min((t-prev)/1000,1/24)||0;prev=t;
   if(R.xr.isPresenting&&!vrLoadUpdate(dt)){
-    if(death.state==='dying'){deathUpdate(dt);pose(dt);mouthUpdate(dt);TABLET.update(t,dt);windUpdate(dt);} // no moving, building or menus while you're dead
-    else{flyToggle();turn(dt);move(dt);tether();pose(dt);mouthUpdate(dt);buildUpdate(dt);waterUpdate(dt);hlSync();TABLET.update(t,dt);windUpdate(dt);if(deathFade>0)deathFade=Math.max(0,deathFade-dt/DEATH.in);}}
-  sunFollow(R.xr.isPresenting?head():cam.getWorldPosition(V()));aoUpdate(performance.now());
-  R.render(scene,cam);
+    if(death.state==='dying'){deathUpdate(dt);pose(dt);mouthUpdate(dt);TABLET.update(t,dt);windUpdate(dt);netUpdate(dt);} // no moving, building or menus while you're dead
+    else{flyToggle();turn(dt);move(dt);tether();pose(dt);mouthUpdate(dt);buildUpdate(dt);waterUpdate(dt);hlSync();TABLET.update(t,dt);windUpdate(dt);netUpdate(dt);if(deathFade>0)deathFade=Math.max(0,deathFade-dt/DEATH.in);}}
+  else if(MOBILE.on){
+    if(death.state==='dying'){deathUpdate(dt);pose(dt);mouthUpdate(dt);netUpdate(dt);}
+    else{mobileUpdate(dt);pose(dt);mouthUpdate(dt);hands.forEach(h=>h.g.visible=false);partsUpdate(dt);hands.forEach(h=>h.g.visible=true);waterUpdate(dt);windUpdate(dt);netUpdate(dt);if(deathFade>0)deathFade=Math.max(0,deathFade-dt/DEATH.in);}
+    mobileCam(dt);}
+  sunFollow(R.xr.isPresenting||MOBILE.on?head():cam.getWorldPosition(V()));aoUpdate(performance.now());
+  if(MOBILE.on){const fv=fadeMesh.visible;fadeMesh.visible=false;R.render(scene,MCAM);fadeMesh.visible=fv;}
+  else R.render(scene,cam);
 });
 hands.forEach(h=>{h.c.addEventListener('connected',e=>h.src=e.data);h.c.addEventListener('disconnected',()=>h.src=null);});
 // tap anywhere on the page and you go straight into VR
@@ -2787,6 +3101,7 @@ async function enterVR(){
   try{
     const s=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor']});
     await R.xr.setSession(s);vrLoadShow();pickHook(s); // the trigger can open the audio file picker
+    netJoin(); // into the public lobby
     s.addEventListener('visibilitychange',()=>{menuOpen=s.visibilityState!=='visible';}); // the Quest menu blurs the session
     s.addEventListener('end',()=>{menuOpen=false;fadeLevel=0;fadeMesh.visible=false;});
     R.xr.setFoveation(0);
@@ -2797,8 +3112,8 @@ if(navigator.xr){
   navigator.xr.isSessionSupported('immersive-vr').then(ok=>{vrOK=ok;}).catch(()=>{});
   navigator.xr.addEventListener?.('sessiongranted',()=>{vrOK=true;enterVR();}); // arriving from another VR page: carry on in VR with no tap at all
 }
-addEventListener('click',e=>{if(e.target.closest&&e.target.closest('#ui'))return;enterVR();}); // but not when tapping a recording download
-addEventListener('resize',()=>{if(!R.xr.isPresenting){cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();R.setSize(innerWidth,innerHeight);}});
+addEventListener('click',e=>{if(e.target.closest&&e.target.closest('#ui,#mui'))return;if(MOBILE.on)return;if(vrOK&&(isHeadset||!mobUA))enterVR();else startMobile();}); // headsets: VR. Phones and computers without one: play on the screen (not when tapping a recording download)
+addEventListener('resize',()=>{if(!R.xr.isPresenting){cam.aspect=MCAM.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();MCAM.updateProjectionMatrix();R.setSize(innerWidth,innerHeight);}});
 SOUNDS.died=[A[13]];
 SOUNDS.wind=[A[14]];
 SOUNDS.underwater=[A[15]];
